@@ -173,8 +173,11 @@ public final class MeetingActivity extends Activity {
         newSpeaker = AppUi.button(this, "+ گوینده جدید", false);
         rename = AppUi.button(this, "نام‌گذاری گوینده", false);
         people.addView(newSpeaker, AppUi.margins(this, 0, 6));
+        Button chooseCurrent = AppUi.button(this, "انتخاب گوینده فعال", false);
+        people.addView(chooseCurrent, AppUi.margins(this, 0, 6));
         people.addView(rename);
         newSpeaker.setOnClickListener(v -> { state.newSpeaker(); render(); checkpoint(); });
+        chooseCurrent.setOnClickListener(v -> chooseCurrentSpeaker());
         rename.setOnClickListener(v -> selectSpeakerForRename());
 
         LinearLayout transcript = AppUi.card(this);
@@ -408,6 +411,17 @@ public final class MeetingActivity extends Activity {
                     if (which < ids.size()) state.reassign(index, ids.get(which));
                     else if (which == ids.size()) state.reassign(index, state.newSpeaker());
                     else { MeetingState.Segment s = state.segments.get(index); play(s.fromMs, s.toMs); return; }
+                    render(); checkpoint();
+                }).setNegativeButton("انصراف", null).show();
+    }
+
+    private void chooseCurrentSpeaker() {
+        ArrayList<String> ids = new ArrayList<>(state.speakers.keySet());
+        String[] names = new String[ids.size()];
+        for (int i = 0; i < ids.size(); i++) names[i] = state.speakerName(ids.get(i));
+        new AlertDialog.Builder(this).setTitle("چه کسی الان صحبت می‌کند؟")
+                .setItems(names, (d, idx) -> {
+                    state.useSpeaker(ids.get(idx));
                     render(); checkpoint();
                 }).setNegativeButton("انصراف", null).show();
     }
