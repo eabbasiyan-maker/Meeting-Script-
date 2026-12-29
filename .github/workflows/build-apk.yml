@@ -20,8 +20,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Prepare Android SDK
-        uses: android-actions/setup-android@v3
+      # GitHub's ubuntu-latest runner already includes Android SDK command-line tools.
+      # Do not run setup-android@v3: it tries to install the removed legacy 'tools' package.
+      - name: Check preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          sdkmanager --version
 
       - name: Prepare Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
