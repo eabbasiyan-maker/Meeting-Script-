@@ -54,7 +54,7 @@ def main():
          "    private void openMeeting() {\n"
          "        File pack = null;\n"
          "        for (File candidate : packFiles) {\n"
-         "            if (\\"en-fa.tzf\\".equalsIgnoreCase(candidate.getName())) {\n"
+         "            if (\"en-fa.tzf\".equalsIgnoreCase(candidate.getName())) {\n"
          "                pack = candidate;\n"
          "                break;\n"
          "            }\n"
