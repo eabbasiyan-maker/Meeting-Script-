@@ -64,9 +64,10 @@ def main():
          "    }\n\n"
          "    // --- live streaming ------------------------------------------------------"),
         ("liveView.setEnabled(live || canStart);", "liveView.setEnabled(live || canStart);\n        meetingsView.setEnabled(canStart);\n        historyView.setEnabled(!isFinishing());"),
-        ("        Engine.get().unload(null);",
+        ("        Engine.get().unload(null);\n        io.shutdownNow();",
          "        // The meeting Activity may still be recording on the engine thread.\n"
-         "        // Keep the process-scoped model alive until the process exits."),
+         "        // Keep the process-scoped model alive until the process exits.\n"
+         "        io.shutdownNow();"),
     ])
 
     layout = "app/src/main/res/layout/activity_main.xml"
