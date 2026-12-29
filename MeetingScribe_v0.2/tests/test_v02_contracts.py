@@ -47,6 +47,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn('ui.postDelayed(this, 1000)', activity)
         self.assertIn('state.reassign(', activity)
         self.assertIn('state.renameSpeaker(', activity)
+        self.assertIn('state.useSpeaker(', activity)
         self.assertIn('root.put("recordingState"', model)
         self.assertIn('root.put("durationMs"', model)
 
