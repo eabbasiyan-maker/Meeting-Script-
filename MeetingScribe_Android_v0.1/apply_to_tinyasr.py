@@ -52,17 +52,39 @@ def main():
         ("    // --- live streaming ------------------------------------------------------",
          "    /** Opens a private offline meeting; models are selected in the original UI. */\n"
          "    private void openMeeting() {\n"
-         "        File pack = selectedPack();\n"
+         "        File pack = null;\n"
+         "        for (File candidate : packFiles) {\n"
+         "            if (\\"en-fa.tzf\\".equalsIgnoreCase(candidate.getName())) {\n"
+         "                pack = candidate;\n"
+         "                break;\n"
+         "            }\n"
+         "        }\n"
          "        if (pack == null || !ModelStore.hasVad(this) || prefs.safeMode()) {\n"
-         "            fail(\"ابتدا مدل فارسی و Silero VAD را آماده کن.\");\n"
+         "            fail(\"امکان شروع ضبط وجود ندارد. برنامه را دوباره اجرا کن.\");\n"
          "            return;\n"
          "        }\n"
          "        Intent i = new Intent(this, MeetingActivity.class);\n"
          "        i.putExtra(\"packPath\", pack.getAbsolutePath());\n"
-         "        i.putExtra(\"lang\", selectedLang());\n"
+         "        i.putExtra(\"lang\", \"fa\");\n"
          "        startActivity(i);\n"
          "    }\n\n"
          "    // --- live streaming ------------------------------------------------------"),
+        # The model card is invisible. Always choose the bundled Persian pack
+        # and the Persian decoding path, including when a prior install cached "en".
+        ("        statusView.setText(ModelStore.describe(this));",
+         "        statusView.setText(\"آماده ضبط و تبدیل گفتار به متن\");"),
+        ("        showLanguagesFor(packs.get(Math.max(0, packView.getSelectedItemPosition())));",
+         "        int preferredPackIndex = 0;\n"
+         "        for (int i = 0; i < packs.size(); i++) {\n"
+         "            if (\"en-fa.tzf\".equalsIgnoreCase(packs.get(i).getName())) { preferredPackIndex = i; break; }\n"
+         "        }\n"
+         "        packView.setSelection(preferredPackIndex);\n"
+         "        showLanguagesFor(packs.get(preferredPackIndex));"),
+        ("        String cachedLang = prefs.choiceFor(pack);",
+         "        for (int i = 0; i < codes.size(); i++) {\n"
+         "            if (\"fa\".equalsIgnoreCase(codes.get(i))) { langView.setSelection(i); return; }\n"
+         "        }\n"
+         "        String cachedLang = prefs.choiceFor(pack);"),
         ("liveView.setEnabled(live || canStart);", "liveView.setEnabled(live || canStart);\n        meetingsView.setEnabled(canStart);\n        historyView.setEnabled(!isFinishing());"),
         ("        Engine.get().unload(null);\n        io.shutdownNow();",
          "        // The meeting Activity may still be recording on the engine thread.\n"
@@ -72,6 +94,12 @@ def main():
 
     layout = "app/src/main/res/layout/activity_main.xml"
     patch_file(repo, layout, [
+        # Preserve these views for the internal model-loading code, but hide them.
+        ('        <!-- models -->\n        <LinearLayout\n            style="@style/Card"',
+         '        <!-- models: bundled and configured automatically -->\n        <LinearLayout\n            style="@style/Card"\n            android:visibility="gone"'),
+        # Do not let end users delete the bundled recognition assets.
+        ('        <!-- maintenance -->\n        <LinearLayout\n            android:layout_width="match_parent"',
+         '        <!-- maintenance: hidden engineering actions -->\n        <LinearLayout\n            android:visibility="gone"\n            android:layout_width="match_parent"'),
         ('        <!-- result -->',
          '        <!-- offline meeting recording + speaker corrections -->\n'
          '        <LinearLayout\n'
