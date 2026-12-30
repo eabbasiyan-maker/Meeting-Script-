@@ -174,6 +174,14 @@ final class MeetingState {
         return bestDistance <= 1500 ? speaker : -1;
     }
 
+    /** Rebuild ASR transcript independently of the saved original so a failed replay can roll back. */
+    synchronized void clearTranscriptForReplay() {
+        segments.clear();
+        partial = "";
+        forceNewSegment = true;
+        currentSpeaker = "S1";
+    }
+
     synchronized JSONObject snapshot() throws JSONException {
         JSONObject root = new JSONObject();
         root.put("schemaVersion", 1); root.put("title", title);
