@@ -351,7 +351,18 @@ public final class MeetingActivity extends Activity {
         try {
             long ms = Math.max(0, SystemClock.elapsedRealtime() - recordingStarted);
             boolean changed = state.consume(events, ms);
-            if (changed) ui.post(this::scheduleRepaint);
+            if (changed) {
+                // TinyASR emits frequent partials. Updating every transcript row for
+                // each partial causes avoidable UI jank during continuous speech.
+                if (events.contains("\"commit\"") || events.contains("\"eou\"")) {
+                    ui.post(this::scheduleRepaint);
+                } else {
+                    String currentPartial = state.partial;
+                    ui.post(() -> {
+                        if (!isFinishing() && partial != null) partial.setText(currentPartial);
+                    });
+                }
+            }
         } catch (Exception e) { android.util.Log.w("MeetingScribe", "Bad ASR events", e); }
     }
 
@@ -363,7 +374,7 @@ public final class MeetingActivity extends Activity {
             if (isFinishing()) return;
             render();
             if (SystemClock.elapsedRealtime() - lastCheckpoint > 12000) checkpoint();
-        }, 250);
+        }, 650);
     }
 
     private void stopMeeting() {
