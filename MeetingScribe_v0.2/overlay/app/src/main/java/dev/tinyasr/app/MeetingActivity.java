@@ -432,12 +432,20 @@ public final class MeetingActivity extends Activity {
                     }
                     byte[] pcm = new byte[Engine.CHUNK_SAMPLES * 2];
                     long bytes = 0;
-                    int n;
-                    while ((n = source.read(pcm)) != -1) {
-                        if ((n & 1) != 0) throw new java.io.IOException("Unaligned PCM16 data");
-                        bytes += n;
+                    while (true) {
+                        // FileInputStream.read may return a short read. Collect full PCM frames.
+                        int filled = 0;
+                        while (filled < pcm.length) {
+                            int n = source.read(pcm, filled, pcm.length - filled);
+                            if (n < 0) break;
+                            if (n == 0) continue;
+                            filled += n;
+                        }
+                        if (filled == 0) break;
+                        if ((filled & 1) != 0) throw new java.io.IOException("Truncated PCM16 frame");
+                        bytes += filled;
                         String events = TinyAsr.nativeSessionPush(replaySession,
-                                Engine.pcm16ToFloat(pcm, n), n / 2);
+                                Engine.pcm16ToFloat(pcm, filled), filled / 2);
                         rebuilt.consume(events, bytes * 1000L / (16000L * 2L));
                     }
                     if (bytes == 0) throw new java.io.IOException("Empty WAV");
