@@ -2,7 +2,7 @@ name: Build MeetingScribe v0.2 candidate
 
 on:
   push:
-    branches: [ feature/meeting-scribe-v0.2 ]
+    branches: [ feature/meeting-scribe-v0.2, feature/meeting-scribe-rc7-stability ]
   workflow_dispatch:
 
 jobs:
@@ -101,6 +101,6 @@ jobs:
       - name: Upload v0.2 candidate (NOT device-tested)
         uses: actions/upload-artifact@v4
         with:
-          name: MeetingScribe-v0.2-RC6-INTERMEDIATE
+          name: ${{ github.ref_name == 'feature/meeting-scribe-rc7-stability' && 'MeetingScribe-RC7-PREFLIGHT-INTERMEDIATE-NOT-FOR-INSTALL' || 'MeetingScribe-v0.2-RC6-INTERMEDIATE' }}
           path: tinyasr/app/build/outputs/apk/full/debug/*.apk
           if-no-files-found: error
