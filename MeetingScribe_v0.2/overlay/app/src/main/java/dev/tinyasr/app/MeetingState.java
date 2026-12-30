@@ -29,6 +29,7 @@ final class MeetingState {
     String partial = "";
     String recordingState = "SAVED"; // REC, SAVING, SAVED, INTERRUPTED
     long durationMs;
+    String diarizationState = "NOT_RUN"; // NOT_RUN / RUNNING / DONE / FAILED
     int expectedSpeakers = 0; // 0 = auto, otherwise expected count supplied by user
     String title = "جلسه جدید";
     long startedAt = System.currentTimeMillis();
@@ -111,6 +112,68 @@ final class MeetingState {
         return changed;
     }
 
+    /** Map model turns to ASR word timing, preserving all recognized text. */
+    synchronized boolean applySpeakerTurns(List<OfflineDiarizer.Turn> turns) {
+        if (turns == null || turns.isEmpty() || segments.isEmpty()) return false;
+        java.util.ArrayList<OfflineDiarizer.Turn> ordered = new java.util.ArrayList<>(turns);
+        ordered.sort((a,b) -> Long.compare(a.fromMs, b.fromMs));
+        LinkedHashMap<Integer,String> ids = new LinkedHashMap<>();
+        java.util.ArrayList<Segment> replacement = new java.util.ArrayList<>();
+        for (Segment original : segments) {
+            if (original.toMs <= original.fromMs || original.text.trim().isEmpty()) {
+                replacement.add(original);
+                continue;
+            }
+            String[] words = original.text.trim().split("\\s+");
+            if (words.length == 0) { replacement.add(original); continue; }
+            long width = Math.max(1, original.toMs - original.fromMs);
+            StringBuilder buffer = new StringBuilder();
+            String currentId = null;
+            int fromIndex = 0;
+            for (int i = 0; i < words.length; i++) {
+                long position = original.fromMs + (width * (2L * i + 1)) / (2L * words.length);
+                int who = speakerAt(ordered, position);
+                String nextId = who < 0 ? original.speaker : ids.computeIfAbsent(who,
+                        key -> "S" + (ids.size() + 1));
+                if (currentId != null && !currentId.equals(nextId)) {
+                    long from = original.fromMs + width * fromIndex / words.length;
+                    long to = original.fromMs + width * i / words.length;
+                    replacement.add(new Segment(currentId, from, Math.max(from, to), buffer.toString()));
+                    buffer.setLength(0);
+                    fromIndex = i;
+                }
+                if (buffer.length() != 0) buffer.append(' ');
+                buffer.append(words[i]);
+                currentId = nextId;
+            }
+            if (buffer.length() > 0) {
+                long from = original.fromMs + width * fromIndex / words.length;
+                replacement.add(new Segment(currentId, from, original.toMs, buffer.toString()));
+            }
+        }
+        if (ids.isEmpty()) return false;
+        for (String id : ids.values()) {
+            if (!speakers.containsKey(id)) speakers.put(id, "گوینده " + id.substring(1));
+        }
+        nextSpeaker = Math.max(nextSpeaker, ids.size() + 1);
+        segments.clear();
+        segments.addAll(replacement);
+        diarizationState = "DONE";
+        return true;
+    }
+
+    private static int speakerAt(List<OfflineDiarizer.Turn> turns, long atMs) {
+        int speaker = -1;
+        long bestDistance = Long.MAX_VALUE;
+        for (OfflineDiarizer.Turn turn : turns) {
+            if (turn.fromMs <= atMs && atMs <= turn.toMs) return turn.speaker;
+            long distance = atMs < turn.fromMs ? turn.fromMs - atMs : atMs - turn.toMs;
+            if (distance < bestDistance) { bestDistance = distance; speaker = turn.speaker; }
+        }
+        // Do not blindly label words in very long unvoiced gaps.
+        return bestDistance <= 1500 ? speaker : -1;
+    }
+
     synchronized JSONObject snapshot() throws JSONException {
         JSONObject root = new JSONObject();
         root.put("schemaVersion", 1); root.put("title", title);
@@ -118,6 +181,7 @@ final class MeetingState {
         root.put("recordingState", recordingState); root.put("durationMs", durationMs);
         root.put("nextSpeaker", nextSpeaker);
         root.put("expectedSpeakers", expectedSpeakers);
+        root.put("diarizationState", diarizationState);
         JSONObject people = new JSONObject();
         for (Map.Entry<String,String> e : speakers.entrySet()) people.put(e.getKey(), e.getValue());
         root.put("speakers", people);
@@ -150,6 +214,7 @@ final class MeetingState {
         state.currentSpeaker = root.optString("currentSpeaker", "S1");
         state.nextSpeaker = Math.max(2, root.optInt("nextSpeaker", 2));
         state.expectedSpeakers = Math.max(0, Math.min(20, root.optInt("expectedSpeakers", 0)));
+        state.diarizationState = root.optString("diarizationState", "NOT_RUN");
         JSONArray body = root.optJSONArray("segments");
         if (body != null) for (int i = 0; i < body.length(); i++) {
             JSONObject x = body.getJSONObject(i);
