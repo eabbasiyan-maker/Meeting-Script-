@@ -2,9 +2,12 @@ package dev.tinyasr.app;
 
 /** Human-readable RC changes, displayed within the app before testing. */
 final class ReleaseNotes {
-    static final String VERSION = "0.2 RC3";
+    static final String VERSION = "0.2 RC4";
     static final String TEXT =
-            "نسخه ۰.۲ RC3\n"
+            "نسخه ۰.۲ RC4\n"
+          + "• پس از عقب‌افتادن پردازش زنده، متن از روی فایل صوتی اصلی بازسازی می‌شود.\n"
+          + "• ضبط اصلی در صورت خطای بازسازی حفظ می‌شود.\n\n"
+          + "نسخه ۰.۲ RC3\n"
           + "• تاریخ جلسات در نمایش به تقویم شمسی تبدیل شده است.\n"
           + "• نمایش شدت صدا به‌صورت گرافیکی بهبود یافته است.\n"
           + "• وضعیت عقب‌افتادگی تبدیل گفتار برای کاربر واضح‌تر شده است.\n"
