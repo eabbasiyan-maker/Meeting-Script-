@@ -68,6 +68,7 @@ public final class MeetingActivity extends Activity {
     private boolean exitAfterSave;
     private boolean autoStopped;
     private boolean saveError;
+    private volatile boolean diarizationBusy;
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             if (!capturing) return;
@@ -191,6 +192,9 @@ public final class MeetingActivity extends Activity {
         newSpeaker = AppUi.button(this, "+ گوینده جدید", false);
         rename = AppUi.button(this, "نام‌گذاری گوینده", false);
         people.addView(newSpeaker, AppUi.margins(this, 0, 6));
+        Button analyzeSpeakers = AppUi.button(this, "شناسایی آفلاین گویندگان از روی صدا", false);
+        people.addView(analyzeSpeakers, AppUi.margins(this, 0, 6));
+        analyzeSpeakers.setOnClickListener(v -> startDiarization());
         Button chooseCurrent = AppUi.button(this, "انتخاب گوینده فعال", false);
         people.addView(chooseCurrent, AppUi.margins(this, 0, 6));
         people.addView(rename);
@@ -384,8 +388,50 @@ public final class MeetingActivity extends Activity {
                     : droppedAsrChunks > 0 ? "⚠️ صوت ذخیره شد؛ بخشی از متن ممکن است ناقص باشد."
                     : autoStopped ? "✓ خروج از صفحه باعث پایان ضبط شد؛ جلسه ذخیره شد."
                     : "✓ صوت و متن جلسه ذخیره شدند.");
+            if (error == null && !saveError && !autoStopped) startDiarization();
             if (exitAfterSave) finish();
         }));
+    }
+
+    private void startDiarization() {
+        if (capturing || busy || diarizationBusy || !wav.isFile() || wav.length() <= 44) {
+            if (capturing || busy) toast("ابتدا ضبط و ذخیره جلسه را تمام کن.");
+            return;
+        }
+        diarizationBusy = true;
+        state.diarizationState = "RUNNING";
+        saveState();
+        status.setText("در حال تشخیص آفلاین گویندگان…");
+        final int count = state.expectedSpeakers;
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            try {
+                java.util.List<OfflineDiarizer.Turn> turns =
+                        OfflineDiarizer.analyze(app, wav, count);
+                boolean mapped = state.applySpeakerTurns(turns);
+                if (!mapped) {
+                    state.diarizationState = "FAILED";
+                    throw new IllegalStateException("بازه صوتی قابل‌انتساب به متن پیدا نشد.");
+                }
+                saveState();
+                ui.post(() -> {
+                    diarizationBusy = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    render();
+                    status.setText("✓ جلسه ذخیره شد؛ گویندگان از صدا تشخیص داده شدند.");
+                });
+            } catch (Throwable error) {
+                state.diarizationState = "FAILED";
+                saveState();
+                android.util.Log.e("MeetingScribe", "Offline speaker diarization", error);
+                ui.post(() -> {
+                    diarizationBusy = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    status.setText("⚠️ تشخیص خودکار کامل نشد؛ صوت و متن اصلی محفوظ‌اند.");
+                    toast("برای تلاش مجدد، دکمه شناسایی آفلاین گویندگان را بزن.");
+                });
+            }
+        }, "meeting-speaker-analysis").start();
     }
 
     /** Real microphone level indicator; not a decorative looping animation. */
