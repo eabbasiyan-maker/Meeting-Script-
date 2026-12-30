@@ -173,8 +173,21 @@ public final class MeetingActivity extends Activity {
         root.addView(people, AppUi.margins(this, 0, 14));
         people.addView(AppUi.text(this, "گویندگان جلسه", 19, true, AppUi.INK));
         people.addView(AppUi.text(this,
-                "گوینده را دستی انتخاب کن؛ تشخیص خودکار افراد در این نسخه وجود ندارد.",
+                "تعداد شرکت‌کنندگان را می‌توانی برای تحلیل آفلاین پس از ضبط مشخص کنی. در نسخه فعلی انتساب دستی است.",
                 12, false, AppUi.MUTED), AppUi.margins(this, 8, 12));
+        Button participantCount = AppUi.button(this, "تعداد شرکت‌کنندگان: " + (state.expectedSpeakers == 0 ? "نامشخص" : state.expectedSpeakers), false);
+        people.addView(participantCount, AppUi.margins(this, 0, 6));
+        participantCount.setEnabled(!saved);
+        participantCount.setOnClickListener(v -> {
+            String[] choices = {"نامشخص (تشخیص خودکار)", "۱ نفر", "۲ نفر", "۳ نفر", "۴ نفر", "۵ نفر", "۶ نفر", "۷ نفر", "۸ نفر"};
+            new AlertDialog.Builder(this).setTitle("تعداد شرکت‌کنندگان جلسه")
+                    .setSingleChoiceItems(choices, Math.min(8, state.expectedSpeakers), (d, index) -> {
+                        state.expectedSpeakers = index;
+                        participantCount.setText("تعداد شرکت‌کنندگان: " + (index == 0 ? "نامشخص" : index));
+                        checkpoint();
+                        d.dismiss();
+                    }).setNegativeButton("انصراف", null).show();
+        });
         newSpeaker = AppUi.button(this, "+ گوینده جدید", false);
         rename = AppUi.button(this, "نام‌گذاری گوینده", false);
         people.addView(newSpeaker, AppUi.margins(this, 0, 6));
