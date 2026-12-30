@@ -63,6 +63,14 @@ public final class MeetingActivity extends Activity {
     private volatile int droppedAsrChunks;
     private MediaPlayer player;
     private TextView status, partial, timer, micWarning, soundMeter;
+    private AudioMeterView graphicalMeter;
+    private final Runnable meterTicker = new Runnable() {
+        @Override public void run() {
+            if (!capturing) return;
+            if (graphicalMeter != null) graphicalMeter.pushLevel(liveMicLevel);
+            ui.postDelayed(this, 100);
+        }
+    };
     private volatile float liveMicLevel;
     private float displayedMicLevel;
     private boolean exitAfterSave;
@@ -74,7 +82,7 @@ public final class MeetingActivity extends Activity {
             if (!capturing) return;
             state.durationMs = Math.max(0, SystemClock.elapsedRealtime() - recordingStarted);
             timer.setText(formatTime(state.durationMs));
-            updateSoundMeter();
+
             if (state.durationMs > 12000 && state.segments.isEmpty()) {
                 micWarning.setText("اگر صحبت می‌کنی و متنی نمی‌بینی، میکروفون و فاصله صدا را بررسی کن.");
             } else if (!state.segments.isEmpty()) {
@@ -161,6 +169,8 @@ public final class MeetingActivity extends Activity {
         recording.addView(timer, AppUi.margins(this, 11, 13));
         soundMeter = AppUi.text(this, "○  میکروفون آماده است", 15, true, AppUi.MUTED);
         recording.addView(soundMeter, AppUi.margins(this, 5, 10));
+        graphicalMeter = new AudioMeterView(this);
+        recording.addView(graphicalMeter, AppUi.margins(this, 5, 8));
         startStop = AppUi.button(this, saved ? "جلسه ذخیره شده" : "🎙  شروع ضبط جلسه", true);
         startStop.setEnabled(!saved);
         recording.addView(startStop);
@@ -282,6 +292,8 @@ public final class MeetingActivity extends Activity {
                 soundMeter.setTextColor(Color.rgb(194, 45, 55));
                 startStop.setText("■ پایان و ذخیره جلسه");
                 startStop.setEnabled(true);
+                graphicalMeter.setRecording(true);
+                ui.post(meterTicker);
                 ui.post(ticker);
             } catch (Exception e) {
                 capturing = false;
@@ -353,6 +365,8 @@ public final class MeetingActivity extends Activity {
         soundMeter.setTextColor(AppUi.MUTED);
         startStop.setEnabled(false);
         ui.removeCallbacks(ticker);
+        ui.removeCallbacks(meterTicker);
+        if (graphicalMeter != null) graphicalMeter.setRecording(false);
         state.durationMs = Math.max(state.durationMs,
                 SystemClock.elapsedRealtime() - recordingStarted);
         state.recordingState = "SAVING";
@@ -432,17 +446,6 @@ public final class MeetingActivity extends Activity {
                 });
             }
         }, "meeting-speaker-analysis").start();
-    }
-
-    /** Real microphone level indicator; not a decorative looping animation. */
-    private void updateSoundMeter() {
-        if (soundMeter == null || !capturing) return;
-        float target = liveMicLevel;
-        displayedMicLevel = displayedMicLevel * 0.35f + target * 0.65f;
-        int bars = Math.max(0, Math.min(18, Math.round(displayedMicLevel * 18)));
-        StringBuilder meter = new StringBuilder("●  ضبط فعال  ");
-        for (int i = 0; i < 18; i++) meter.append(i < bars ? '▮' : '▯');
-        soundMeter.setText(meter.toString());
     }
 
     private void closeWriter() {
@@ -626,6 +629,7 @@ public final class MeetingActivity extends Activity {
 
     @Override protected void onDestroy() {
         ui.removeCallbacks(ticker);
+        ui.removeCallbacks(meterTicker);
         if (capturing) stopMeeting();
         stopPlaying();
         saveState();
