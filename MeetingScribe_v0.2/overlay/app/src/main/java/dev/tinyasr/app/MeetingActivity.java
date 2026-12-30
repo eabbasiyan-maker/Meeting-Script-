@@ -126,7 +126,7 @@ public final class MeetingActivity extends Activity {
             if (!folder.mkdirs()) { toast("ساخت پوشه جلسه ممکن نیست."); finish(); return; }
             wav = new File(folder, "audio.wav");
             state = new MeetingState();
-            state.title = "جلسه " + new SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(new Date());
+            state.title = "جلسه " + PersianDates.display(state.startedAt);
             saveState();
         }
         buildUi(existing != null);
