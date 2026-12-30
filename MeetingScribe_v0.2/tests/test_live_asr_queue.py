@@ -15,6 +15,7 @@ class Harness {
   private final AtomicInteger queued=new AtomicInteger();
   __LOSS_FIELD__
   private volatile boolean capturing=true;
+  private volatile boolean audioError;
   private volatile long asrSession=1;
   private volatile float liveMicLevel;
   private final Object audioLock=new Object();

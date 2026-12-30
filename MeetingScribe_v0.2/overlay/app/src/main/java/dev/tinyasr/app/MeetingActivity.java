@@ -76,6 +76,8 @@ public final class MeetingActivity extends Activity {
     private boolean exitAfterSave;
     private boolean autoStopped;
     private boolean saveError;
+    // Audio write/finalization failure survives a successful metadata checkpoint.
+    private volatile boolean audioError;
     private volatile boolean diarizationBusy;
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -264,6 +266,7 @@ public final class MeetingActivity extends Activity {
     private void startMeeting() {
         if (busy || capturing) return;
         busy = true;
+        audioError = false;
         status.setText("در حال آماده‌سازی ضبط فارسی…");
         startStop.setEnabled(false);
         try {
@@ -326,6 +329,7 @@ public final class MeetingActivity extends Activity {
             // Must persist ORIGINAL audio before inference or dropping ASR chunks.
             synchronized (audioLock) { if (writer != null) writer.append(pcm, length); }
         } catch (Exception e) {
+            audioError = true;
             ui.post(() -> { toast("ذخیره صوت متوقف شد: " + e.getMessage()); stopMeeting(); });
             return;
         }
@@ -421,7 +425,7 @@ public final class MeetingActivity extends Activity {
     }
 
     private void onAsrFinished(String error) {
-        if (droppedAsrChunks.get() > 0 && error == null && !saveError) {
+        if (droppedAsrChunks.get() > 0 && error == null && !saveError && !audioError) {
             status.setText("در حال تکمیل متن از فایل صوتی اصلی…");
             micWarning.setText("پردازش زنده عقب افتاد؛ اکنون متن کامل دوباره از روی صدای ذخیره‌شده ساخته می‌شود.");
             replayAudioForCompleteTranscript();
@@ -489,16 +493,17 @@ public final class MeetingActivity extends Activity {
         busy = false;
         startStop.setText("جلسه پایان یافت");
         startStop.setEnabled(false);
-        state.recordingState = error == null ? "SAVED" : "INTERRUPTED";
+        state.recordingState = error == null && !audioError ? "SAVED" : "INTERRUPTED";
         state.partial = "";
         saveState();
         render();
-        soundMeter.setText(error == null && !saveError ? "✓ ضبط پایان یافت و ذخیره شد" : "⚠ وضعیت ذخیره را بررسی کن");
-        status.setText(saveError ? "⚠️ ذخیره کامل نشد؛ فضای گوشی را بررسی کن."
+        soundMeter.setText(error == null && !saveError && !audioError ? "✓ ضبط پایان یافت و ذخیره شد" : "⚠ وضعیت ذخیره را بررسی کن");
+        status.setText(audioError ? "⚠️ ضبط صوت کامل نشد؛ بخش ذخیره‌شده برای بازیابی حفظ شد."
+                : saveError ? "⚠️ ذخیره کامل نشد؛ فضای گوشی را بررسی کن."
                 : error != null ? "⚠️ فایل صوتی محفوظ است؛ تکمیل متن موفق نشد."
                 : autoStopped ? "✓ خروج از صفحه باعث پایان ضبط شد؛ جلسه ذخیره شد."
                 : "✓ صوت و متن جلسه ذخیره شدند.");
-        if (error == null && !saveError && !autoStopped && !exitAfterSave)
+        if (error == null && !saveError && !audioError && !autoStopped && !exitAfterSave)
             startDiarization();
         if (exitAfterSave) finish();
     }
@@ -547,7 +552,11 @@ public final class MeetingActivity extends Activity {
     private void closeWriter() {
         synchronized (audioLock) {
             if (writer != null) {
-                try { writer.close(); } catch (Exception e) { toast("ذخیره WAV: " + e.getMessage()); }
+                try { writer.close(); }
+                catch (Exception e) {
+                    audioError = true;
+                    toast("ذخیره WAV: " + e.getMessage());
+                }
                 writer = null;
             }
         }
