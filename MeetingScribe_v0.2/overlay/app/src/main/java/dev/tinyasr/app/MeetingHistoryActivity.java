@@ -44,7 +44,6 @@ public final class MeetingHistoryActivity extends Activity {
             return;
         }
         Arrays.sort(meetings, Comparator.comparingLong(File::lastModified).reversed());
-        SimpleDateFormat time = new SimpleDateFormat("yyyy/MM/dd HH:mm", new Locale("fa"));
         for (File folder : meetings) {
             LinearLayout item = AppUi.card(this);
             root.addView(item, AppUi.margins(this, 0, 12));
@@ -54,7 +53,7 @@ public final class MeetingHistoryActivity extends Activity {
                         ? "جلسه بدون عنوان" : meeting.title;
                 item.addView(AppUi.text(this, title, 17, true, AppUi.INK));
                 boolean incomplete = !"SAVED".equals(meeting.recordingState);
-                String label = time.format(new Date(meeting.startedAt)) + "  •  "
+                String label = PersianDates.display(meeting.startedAt) + "  •  "
                         + meeting.segments.size() + " بخش متن";
                 if (incomplete) label += "  •  نیازمند بررسی";
                 item.addView(AppUi.text(this, label, 12, false,
