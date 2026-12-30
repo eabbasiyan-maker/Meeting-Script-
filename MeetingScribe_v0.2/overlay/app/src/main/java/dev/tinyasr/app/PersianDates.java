@@ -16,7 +16,7 @@ final class PersianDates {
         local.setTimeInMillis(epochMillis);
         int y, m, d;
         if (Build.VERSION.SDK_INT >= 24) {
-            PersianCalendar p = new PersianCalendar(TimeZone.getTimeZone("Asia/Tehran"));
+            PersianCalendar p = new PersianCalendar(android.icu.util.TimeZone.getTimeZone("Asia/Tehran"));
             p.setTimeInMillis(epochMillis);
             y = p.get(PersianCalendar.YEAR);
             m = p.get(PersianCalendar.MONTH) + 1;
