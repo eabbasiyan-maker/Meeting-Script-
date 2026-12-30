@@ -7,6 +7,7 @@ All editable product code lives in overlay/. This script is intentionally fail-f
 from pathlib import Path
 import argparse
 import shutil
+import os
 
 BASE_SHA = "e4f4c4e3058c0dac6dbb001262967ef576d7899d"
 ROOT = Path(__file__).resolve().parent
@@ -62,9 +63,9 @@ def main():
 
     build_file = repo / "app/build.gradle"
     build = build_file.read_text(encoding="utf-8")
-    build = replace_once(build, 'versionCode 4', 'versionCode 6', "versionCode")
+    build = replace_once(build, 'versionCode 4', 'versionCode 7', "versionCode")
     build = replace_once(build, 'versionName "2.1"',
-                         'versionName "0.2.0-rc2"', "versionName")
+                         'versionName "0.2.0-rc3"', "versionName")
     # The pinned Android project has no third-party dependencies by default.
     # Sherpa's upstream prebuilt Android AAR contains its offline native JNI.
     build += """
@@ -73,8 +74,27 @@ dependencies {
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
 }
 """
+    # Stable signing is configured from protected CI secrets; never commit a key.
+    signing_vars = ["MEETINGSCRIBE_KEYSTORE_PATH", "MEETINGSCRIBE_KEYSTORE_PASSWORD",
+                    "MEETINGSCRIBE_KEY_ALIAS", "MEETINGSCRIBE_KEY_PASSWORD"]
+    if all(os.environ.get(name) for name in signing_vars):
+        build += """
+android {
+    signingConfigs {
+        persistentTest {
+            storeFile file(System.getenv('MEETINGSCRIBE_KEYSTORE_PATH'))
+            storePassword System.getenv('MEETINGSCRIBE_KEYSTORE_PASSWORD')
+            keyAlias System.getenv('MEETINGSCRIBE_KEY_ALIAS')
+            keyPassword System.getenv('MEETINGSCRIBE_KEY_PASSWORD')
+        }
+    }
+    buildTypes {
+        debug { signingConfig signingConfigs.persistentTest }
+    }
+}
+"""
     build_file.write_text(build, encoding="utf-8")
-    print("MeetingScribe v0.2 RC2: Persian UI, audio level and offline speaker inference")
+    print("MeetingScribe v0.2 RC3: Jalali, graphical waveform, release notes, optional persistent signing")
 
 
 if __name__ == "__main__":
