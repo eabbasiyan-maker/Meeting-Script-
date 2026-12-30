@@ -390,31 +390,88 @@ public final class MeetingActivity extends Activity {
     private void finishAsr() {
         final long id = asrSession;
         if (id == 0) {
-            busy = false;
-            state.recordingState = "SAVED";
-            saveState(); render();
-            if (exitAfterSave) finish();
+            onAsrFinished(null);
             return;
         }
         Engine.get().submit(packPath, h -> {
             try { acceptEvents(TinyAsr.nativeSessionFinish(id)); }
             finally { TinyAsr.nativeSessionFree(id); asrSession = 0; }
+        }, error -> ui.post(() -> onAsrFinished(error)));
+    }
+
+    private void onAsrFinished(String error) {
+        if (droppedAsrChunks > 0 && error == null && !saveError) {
+            status.setText("در حال تکمیل متن از فایل صوتی اصلی…");
+            micWarning.setText("پردازش زنده عقب افتاد؛ اکنون متن کامل دوباره از روی صدای ذخیره‌شده ساخته می‌شود.");
+            replayAudioForCompleteTranscript();
+            return;
+        }
+        completeSaving(error);
+    }
+
+    /**
+     * Replay is queued on Engine's OWN thread, and reads from the saved WAV in
+     * bounded chunks. The original state is never mutated until replay succeeds.
+     * Thus an OOM, model error, or interrupted replay preserves the live text.
+     */
+    private void replayAudioForCompleteTranscript() {
+        Engine.get().submit(packPath, h -> {
+            MeetingState rebuilt = MeetingState.read(state.snapshot());
+            rebuilt.clearTranscriptForReplay();
+            long replaySession = TinyAsr.nativeSessionNew(h.models(),
+                    android.text.TextUtils.join(",", h.langs()), "fa", 0);
+            if (replaySession == 0) throw new IllegalStateException("Cannot start replay ASR");
+            try {
+                try (FileInputStream source = new FileInputStream(wav)) {
+                    byte[] header = new byte[44];
+                    int offset = 0;
+                    while (offset < header.length) {
+                        int n = source.read(header, offset, header.length - offset);
+                        if (n < 0) throw new java.io.IOException("Invalid WAV header");
+                        offset += n;
+                    }
+                    byte[] pcm = new byte[Engine.CHUNK_SAMPLES * 2];
+                    long bytes = 0;
+                    int n;
+                    while ((n = source.read(pcm)) != -1) {
+                        if ((n & 1) != 0) throw new java.io.IOException("Unaligned PCM16 data");
+                        bytes += n;
+                        String events = TinyAsr.nativeSessionPush(replaySession,
+                                Engine.pcm16ToFloat(pcm, n), n / 2);
+                        rebuilt.consume(events, bytes * 1000L / (16000L * 2L));
+                    }
+                    if (bytes == 0) throw new java.io.IOException("Empty WAV");
+                    rebuilt.consume(TinyAsr.nativeSessionFinish(replaySession),
+                            bytes * 1000L / (16000L * 2L));
+                }
+            } finally {
+                TinyAsr.nativeSessionFree(replaySession);
+            }
+            if (rebuilt.segments.isEmpty()) throw new IllegalStateException("Replay produced no text");
+            rebuilt.partial = "";
+            state = rebuilt;
         }, error -> ui.post(() -> {
-            busy = false;
-            startStop.setText("جلسه پایان یافت");
-            startStop.setEnabled(false);
-            state.recordingState = error == null ? "SAVED" : "INTERRUPTED";
-            state.partial = "";
-            saveState(); render();
-            soundMeter.setText(error == null && !saveError ? "✓ ضبط پایان یافت و ذخیره شد" : "⚠ وضعیت ذخیره را بررسی کن");
-            status.setText(saveError ? "⚠️ ذخیره کامل نشد؛ فضای گوشی را بررسی کن."
-                    : error != null ? "⚠️ صوت ذخیره شد، اما تبدیل متن کامل نشد."
-                    : droppedAsrChunks > 0 ? "⚠️ صوت ذخیره شد؛ بخشی از متن ممکن است ناقص باشد."
-                    : autoStopped ? "✓ خروج از صفحه باعث پایان ضبط شد؛ جلسه ذخیره شد."
-                    : "✓ صوت و متن جلسه ذخیره شدند.");
-            if (error == null && !saveError && !autoStopped) startDiarization();
-            if (exitAfterSave) finish();
+            if (error == null) droppedAsrChunks = 0;
+            completeSaving(error == null ? null : "Audio replay failed: " + error);
         }));
+    }
+
+    private void completeSaving(String error) {
+        busy = false;
+        startStop.setText("جلسه پایان یافت");
+        startStop.setEnabled(false);
+        state.recordingState = error == null ? "SAVED" : "INTERRUPTED";
+        state.partial = "";
+        saveState();
+        render();
+        soundMeter.setText(error == null && !saveError ? "✓ ضبط پایان یافت و ذخیره شد" : "⚠ وضعیت ذخیره را بررسی کن");
+        status.setText(saveError ? "⚠️ ذخیره کامل نشد؛ فضای گوشی را بررسی کن."
+                : error != null ? "⚠️ فایل صوتی محفوظ است؛ تکمیل متن موفق نشد."
+                : autoStopped ? "✓ خروج از صفحه باعث پایان ضبط شد؛ جلسه ذخیره شد."
+                : "✓ صوت و متن جلسه ذخیره شدند.");
+        if (error == null && !saveError && !autoStopped && !exitAfterSave)
+            startDiarization();
+        if (exitAfterSave) finish();
     }
 
     private void startDiarization() {
