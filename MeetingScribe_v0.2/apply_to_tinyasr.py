@@ -63,9 +63,9 @@ def main():
 
     build_file = repo / "app/build.gradle"
     build = build_file.read_text(encoding="utf-8")
-    build = replace_once(build, 'versionCode 4', 'versionCode 7', "versionCode")
+    build = replace_once(build, 'versionCode 4', 'versionCode 8', "versionCode")
     build = replace_once(build, 'versionName "2.1"',
-                         'versionName "0.2.0-rc3"', "versionName")
+                         'versionName "0.2.0-rc4"', "versionName")
     # The pinned Android project has no third-party dependencies by default.
     # Sherpa's upstream prebuilt Android AAR contains its offline native JNI.
     build += """
@@ -94,7 +94,7 @@ android {
 }
 """
     build_file.write_text(build, encoding="utf-8")
-    print("MeetingScribe v0.2 RC3: Jalali, graphical waveform, release notes, optional persistent signing")
+    print("MeetingScribe v0.2 RC4: recovered offline transcription after live backlog")
 
 
 if __name__ == "__main__":
