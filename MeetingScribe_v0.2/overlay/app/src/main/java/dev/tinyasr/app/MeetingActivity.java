@@ -122,6 +122,12 @@ public final class MeetingActivity extends Activity {
                     state.title = "جلسه بازیابی‌شده";
                     state.recordingState = "INTERRUPTED";
                 }
+                // Migrate only automatically generated Gregorian titles; leave user titles untouched.
+                if (state.title != null
+                        && state.title.matches("جلسه \\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}")) {
+                    state.title = "جلسه " + PersianDates.display(state.startedAt);
+                    saveState();
+                }
                 MeetingWav.repair(wav);
                 if ("RECORDING".equals(state.recordingState)
                         || "SAVING".equals(state.recordingState)) {
