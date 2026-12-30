@@ -52,6 +52,8 @@ jobs:
             echo "::warning::No protected signing key configured: debug APK cannot upgrade older APKs with another signing key"
           fi
       - name: Apply v0.2 source and run source contracts
+        env:
+          MEETINGSCRIBE_CI_INTERMEDIATE: "1"
         run: |
           python3 MeetingScribe_v0.2/apply_to_tinyasr.py tinyasr
           PYTHONPATH=MeetingScribe_v0.2 python3 -m unittest discover -s MeetingScribe_v0.2/tests -p 'test_*.py' -v
@@ -99,6 +101,6 @@ jobs:
       - name: Upload v0.2 candidate (NOT device-tested)
         uses: actions/upload-artifact@v4
         with:
-          name: MeetingScribe-v0.2-RC4-APK
+          name: MeetingScribe-v0.2-RC6-INTERMEDIATE
           path: tinyasr/app/build/outputs/apk/full/debug/*.apk
           if-no-files-found: error
