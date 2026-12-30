@@ -81,7 +81,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("rebuilt.clearTranscriptForReplay()", activity)
         self.assertIn("state = rebuilt", activity)
         self.assertIn("clearTranscriptForReplay()", state)
-        self.assertIn("0.2 RC4", notes)
+        self.assertIn("0.2 RC6", notes)
 
 if __name__ == "__main__":
     unittest.main()
