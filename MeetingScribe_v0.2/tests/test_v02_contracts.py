@@ -51,5 +51,20 @@ class ContractTests(unittest.TestCase):
         self.assertIn('root.put("recordingState"', model)
         self.assertIn('root.put("durationMs"', model)
 
+    def test_rc2_diarization_and_audio_meter(self):
+        activity = (JAVA / "MeetingActivity.java").read_text()
+        diarizer = (JAVA / "OfflineDiarizer.java").read_text()
+        state = (JAVA / "MeetingState.java").read_text()
+        workflow = (ROOT.parent / ".github/workflows/build-v02.yml").read_text()
+        self.assertIn("OfflineDiarizer.analyze(app, wav, count)", activity)
+        self.assertIn("state.applySpeakerTurns(turns)", activity)
+        self.assertIn("liveMicLevel =", activity)
+        self.assertIn("setText(meter.toString())", activity)
+        self.assertIn("expectedSpeakers", state)
+        self.assertIn("diarizationState", state)
+        self.assertIn("sampleRate()", diarizer)
+        self.assertIn("assets/diarization/segmentation.onnx", workflow)
+        self.assertIn("sherpa-onnx-2.0.4.aar", workflow)
+
 if __name__ == "__main__":
     unittest.main()
