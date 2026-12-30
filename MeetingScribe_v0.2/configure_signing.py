@@ -19,9 +19,9 @@ def main():
     subprocess.run(["keytool", "-list", "-storetype", "PKCS12", "-keystore",
                     sys.argv[1], "-alias", "meetingscribe", "-storepass:env", "MS_SIGN_PASS"],
                    env=env, stdout=subprocess.DEVNULL, check=True)
-    values = {"KEYSTORE_B64": base64.b64encode(key).decode("ascii"),
-              "KEYSTORE_PASSWORD": password, "KEY_ALIAS": "meetingscribe",
-              "KEY_PASSWORD": password}
+    values = {"MEETINGSCRIBE_KEYSTORE_B64": base64.b64encode(key).decode("ascii"),
+              "MEETINGSCRIBE_KEYSTORE_PASSWORD": password, "MEETINGSCRIBE_KEY_ALIAS": "meetingscribe",
+              "MEETINGSCRIBE_KEY_PASSWORD": password}
     for name, value in values.items():
         subprocess.run(["gh", "secret", "set", name, "--repo", REPO],
                        input=value, text=True, stdout=subprocess.DEVNULL, check=True)
