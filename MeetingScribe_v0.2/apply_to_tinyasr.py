@@ -62,7 +62,7 @@ def main():
 
     build_file = repo / "app/build.gradle"
     build = build_file.read_text(encoding="utf-8")
-    build = replace_once(build, 'versionCode 4', 'versionCode 5', "versionCode")
+    build = replace_once(build, 'versionCode 4', 'versionCode 6', "versionCode")
     build = replace_once(build, 'versionName "2.1"',
                          'versionName "0.2.0-rc2"', "versionName")
     # The pinned Android project has no third-party dependencies by default.
