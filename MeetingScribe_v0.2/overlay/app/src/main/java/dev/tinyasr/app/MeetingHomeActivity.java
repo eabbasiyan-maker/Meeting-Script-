@@ -39,6 +39,12 @@ public final class MeetingHomeActivity extends Activity {
 
         TextView title = AppUi.text(this, "MeetingScribe", 31, true, AppUi.INK);
         root.addView(title);
+        Button changes = AppUi.button(this, "تغییرات نسخه • " + ReleaseNotes.VERSION, false);
+        root.addView(changes, AppUi.margins(this, 12, 0));
+        changes.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle("تغییرات MeetingScribe")
+                .setMessage(ReleaseNotes.TEXT)
+                .setPositiveButton("متوجه شدم", null).show());
         root.addView(AppUi.text(this, "جلسه‌نگار فارسی، ساده و آفلاین", 15, false, AppUi.MUTED),
                 AppUi.margins(this, 6, 25));
 
