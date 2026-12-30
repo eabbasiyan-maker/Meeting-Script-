@@ -29,6 +29,7 @@ final class MeetingState {
     String partial = "";
     String recordingState = "SAVED"; // REC, SAVING, SAVED, INTERRUPTED
     long durationMs;
+    int expectedSpeakers = 0; // 0 = auto, otherwise expected count supplied by user
     String title = "جلسه جدید";
     long startedAt = System.currentTimeMillis();
     private int nextSpeaker = 2;
@@ -116,6 +117,7 @@ final class MeetingState {
         root.put("startedAt", startedAt); root.put("currentSpeaker", currentSpeaker);
         root.put("recordingState", recordingState); root.put("durationMs", durationMs);
         root.put("nextSpeaker", nextSpeaker);
+        root.put("expectedSpeakers", expectedSpeakers);
         JSONObject people = new JSONObject();
         for (Map.Entry<String,String> e : speakers.entrySet()) people.put(e.getKey(), e.getValue());
         root.put("speakers", people);
@@ -147,6 +149,7 @@ final class MeetingState {
         if (state.speakers.isEmpty()) state.speakers.put("S1", "گوینده ۱");
         state.currentSpeaker = root.optString("currentSpeaker", "S1");
         state.nextSpeaker = Math.max(2, root.optInt("nextSpeaker", 2));
+        state.expectedSpeakers = Math.max(0, Math.min(20, root.optInt("expectedSpeakers", 0)));
         JSONArray body = root.optJSONArray("segments");
         if (body != null) for (int i = 0; i < body.length(); i++) {
             JSONObject x = body.getJSONObject(i);
