@@ -83,7 +83,11 @@ public final class MeetingActivity extends Activity {
             state.durationMs = Math.max(0, SystemClock.elapsedRealtime() - recordingStarted);
             timer.setText(formatTime(state.durationMs));
 
-            if (state.durationMs > 12000 && state.segments.isEmpty()) {
+            if (droppedAsrChunks > 0) {
+                micWarning.setText("⚠️ تبدیل زنده از صدا عقب افتاده و بخشی از گفتار ممکن است در متن نباشد. فایل صوتی کامل ذخیره می‌شود.");
+            } else if (queued.get() >= MAX_QUEUED / 2) {
+                micWarning.setText("در حال پردازش گفتارهای قبلی… صوت در حال ذخیره است.");
+            } else if (state.durationMs > 12000 && state.segments.isEmpty()) {
                 micWarning.setText("اگر صحبت می‌کنی و متنی نمی‌بینی، میکروفون و فاصله صدا را بررسی کن.");
             } else if (!state.segments.isEmpty()) {
                 micWarning.setText("متن فارسی هم‌زمان در حال ثبت است.");
