@@ -60,7 +60,7 @@ public final class MeetingActivity extends Activity {
     private long recordingStarted;
     private long lastCheckpoint;
     private boolean repaintScheduled;
-    private volatile int droppedAsrChunks;
+    private final AtomicInteger droppedAsrChunks = new AtomicInteger();
     private MediaPlayer player;
     private TextView status, partial, timer, micWarning, soundMeter;
     private AudioMeterView graphicalMeter;
@@ -83,7 +83,7 @@ public final class MeetingActivity extends Activity {
             state.durationMs = Math.max(0, SystemClock.elapsedRealtime() - recordingStarted);
             timer.setText(formatTime(state.durationMs));
 
-            if (droppedAsrChunks > 0) {
+            if (droppedAsrChunks.get() > 0) {
                 micWarning.setText("⚠️ تبدیل زنده از صدا عقب افتاده و بخشی از گفتار ممکن است در متن نباشد. فایل صوتی کامل ذخیره می‌شود.");
             } else if (queued.get() >= MAX_QUEUED / 2) {
                 micWarning.setText("در حال پردازش گفتارهای قبلی… صوت در حال ذخیره است.");
@@ -329,24 +329,32 @@ public final class MeetingActivity extends Activity {
             ui.post(() -> { toast("ذخیره صوت متوقف شد: " + e.getMessage()); stopMeeting(); });
             return;
         }
-        if (asrSession == 0) return;
-        if (queued.get() >= MAX_QUEUED) {
-            droppedAsrChunks++;
+        if (asrSession == 0 || queued.get() >= MAX_QUEUED) {
+            droppedAsrChunks.incrementAndGet();
             return;
         }
         queued.incrementAndGet();
-        float[] samples = Engine.pcm16ToFloat(pcm, length);
-        final long id = asrSession;
-        Engine.get().submit(packPath, h -> {
-            try {
-                if (id != 0 && id == asrSession) {
-                    String events = TinyAsr.nativeSessionPush(id, samples, samples.length);
-                    acceptEvents(events);
-                }
-            } finally { queued.decrementAndGet(); }
-        }, error -> {
-            if (error != null) android.util.Log.e("MeetingScribe", "ASR chunk: " + error);
-        });
+        try {
+            float[] samples = Engine.pcm16ToFloat(pcm, length);
+            final long id = asrSession;
+            Engine.get().submit(packPath, h -> {
+                if (id == 0 || id != asrSession)
+                    throw new IllegalStateException("Live ASR session is no longer active");
+                String events = TinyAsr.nativeSessionPush(id, samples, samples.length);
+                acceptEvents(events);
+            }, error -> {
+                // Engine guarantees done(error) even if loading failed BEFORE the job.
+                // Release the slot exactly once in this completion boundary.
+                if (error != null) droppedAsrChunks.incrementAndGet();
+                queued.decrementAndGet();
+                if (error != null) android.util.Log.e("MeetingScribe", "ASR chunk: " + error);
+            });
+        } catch (RuntimeException error) {
+            // Synchronous submission/conversion failure: the PCM was already saved.
+            droppedAsrChunks.incrementAndGet();
+            queued.decrementAndGet();
+            android.util.Log.e("MeetingScribe", "Unable to submit live ASR chunk: " + error);
+        }
     }
 
     private void acceptEvents(String events) {
@@ -413,7 +421,7 @@ public final class MeetingActivity extends Activity {
     }
 
     private void onAsrFinished(String error) {
-        if (droppedAsrChunks > 0 && error == null && !saveError) {
+        if (droppedAsrChunks.get() > 0 && error == null && !saveError) {
             status.setText("در حال تکمیل متن از فایل صوتی اصلی…");
             micWarning.setText("پردازش زنده عقب افتاد؛ اکنون متن کامل دوباره از روی صدای ذخیره‌شده ساخته می‌شود.");
             replayAudioForCompleteTranscript();
@@ -472,7 +480,7 @@ public final class MeetingActivity extends Activity {
             rebuilt.partial = "";
             state = rebuilt;
         }, error -> ui.post(() -> {
-            if (error == null) droppedAsrChunks = 0;
+            if (error == null) droppedAsrChunks.set(0);
             completeSaving(error == null ? null : "Audio replay failed: " + error);
         }));
     }
