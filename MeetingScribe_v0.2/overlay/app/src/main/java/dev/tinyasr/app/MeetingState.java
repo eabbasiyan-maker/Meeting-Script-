@@ -25,6 +25,7 @@ final class MeetingState {
 
     final LinkedHashMap<String, String> speakers = new LinkedHashMap<>();
     final List<Segment> segments = new ArrayList<>();
+    private final List<Segment> diarizationSource = new ArrayList<>();
     String currentSpeaker = "S1";
     String partial = "";
     String recordingState = "SAVED"; // REC, SAVING, SAVED, INTERRUPTED
@@ -112,29 +113,44 @@ final class MeetingState {
         return changed;
     }
 
-    /** Map model turns to ASR word timing, preserving all recognized text. */
+    private static Segment copySegment(Segment s) {
+        Segment copy = new Segment(s.speaker, s.fromMs, s.toMs, s.text);
+        copy.id = s.id;
+        return copy;
+    }
+
+    /** Map acoustic turns to approximate word positions. Preserve ambiguous text. */
     synchronized boolean applySpeakerTurns(List<OfflineDiarizer.Turn> turns) {
         if (turns == null || turns.isEmpty() || segments.isEmpty()) return false;
-        java.util.ArrayList<OfflineDiarizer.Turn> ordered = new java.util.ArrayList<>(turns);
+        ArrayList<OfflineDiarizer.Turn> ordered = new ArrayList<>(turns);
         ordered.sort((a,b) -> Long.compare(a.fromMs, b.fromMs));
         LinkedHashMap<Integer,String> ids = new LinkedHashMap<>();
-        java.util.ArrayList<Segment> replacement = new java.util.ArrayList<>();
-        for (Segment original : segments) {
+        for (OfflineDiarizer.Turn turn : ordered) {
+            if (turn.speaker >= 0) ids.computeIfAbsent(turn.speaker,
+                    key -> "S" + (ids.size() + 1));
+        }
+        if (ids.isEmpty() || (expectedSpeakers > 0 && ids.size() > expectedSpeakers)) return false;
+        if (diarizationSource.isEmpty()) {
+            for (Segment segment : segments) diarizationSource.add(copySegment(segment));
+        }
+        ArrayList<Segment> replacement = new ArrayList<>();
+        for (Segment original : diarizationSource) {
             if (original.toMs <= original.fromMs || original.text.trim().isEmpty()) {
-                replacement.add(original);
+                Segment copy = copySegment(original);
+                copy.speaker = "U";
+                replacement.add(copy);
                 continue;
             }
             String[] words = original.text.trim().split("\\s+");
-            if (words.length == 0) { replacement.add(original); continue; }
-            long width = Math.max(1, original.toMs - original.fromMs);
+            long width = original.toMs - original.fromMs;
             StringBuilder buffer = new StringBuilder();
             String currentId = null;
             int fromIndex = 0;
             for (int i = 0; i < words.length; i++) {
-                long position = original.fromMs + (width * (2L * i + 1)) / (2L * words.length);
+                long position = original.fromMs + width * (2L * i + 1) / (2L * words.length);
                 int who = speakerAt(ordered, position);
-                String nextId = who < 0 ? original.speaker : ids.computeIfAbsent(who,
-                        key -> "S" + (ids.size() + 1));
+                String nextId = who == -2 ? "O" : who < 0 ? "U" : ids.get(who);
+                if (nextId == null) nextId = "U";
                 if (currentId != null && !currentId.equals(nextId)) {
                     long from = original.fromMs + width * fromIndex / words.length;
                     long to = original.fromMs + width * i / words.length;
@@ -151,32 +167,55 @@ final class MeetingState {
                 replacement.add(new Segment(currentId, from, original.toMs, buffer.toString()));
             }
         }
-        if (ids.isEmpty()) return false;
+        java.util.HashSet<String> used = new java.util.HashSet<>(ids.values());
+        for (Segment segment : replacement) used.add(segment.speaker);
+        speakers.entrySet().removeIf(e -> !used.contains(e.getKey())
+                && e.getKey().matches("S[0-9]+")
+                && e.getValue().equals("گوینده " + e.getKey().substring(1)));
         for (String id : ids.values()) {
             if (!speakers.containsKey(id)) speakers.put(id, "گوینده " + id.substring(1));
         }
-        nextSpeaker = Math.max(nextSpeaker, ids.size() + 1);
+        if (used.contains("U")) speakers.put("U", "نامشخص");
+        else speakers.remove("U");
+        if (used.contains("O")) speakers.put("O", "هم‌زمان / نامشخص");
+        else speakers.remove("O");
+        nextSpeaker = 2;
+        for (String id : speakers.keySet()) {
+            if (id.matches("S[0-9]+")) nextSpeaker = Math.max(nextSpeaker, Integer.parseInt(id.substring(1)) + 1);
+        }
+        currentSpeaker = "S1";
         segments.clear();
         segments.addAll(replacement);
         diarizationState = "DONE";
         return true;
     }
 
-    private static int speakerAt(List<OfflineDiarizer.Turn> turns, long atMs) {
-        int speaker = -1;
+    // A timestamp in two distinct turns is ambiguous. A distant gap has no speaker.
+    static int speakerAt(List<OfflineDiarizer.Turn> turns, long atMs) {
+        int active = -1, nearest = -1;
         long bestDistance = Long.MAX_VALUE;
+        boolean tied = false;
         for (OfflineDiarizer.Turn turn : turns) {
-            if (turn.fromMs <= atMs && atMs <= turn.toMs) return turn.speaker;
+            if (turn.speaker < 0 || turn.toMs <= turn.fromMs) continue;
+            if (turn.fromMs <= atMs && atMs < turn.toMs) {
+                if (active >= 0 && active != turn.speaker) return -2;
+                active = turn.speaker;
+            }
             long distance = atMs < turn.fromMs ? turn.fromMs - atMs : atMs - turn.toMs;
-            if (distance < bestDistance) { bestDistance = distance; speaker = turn.speaker; }
+            if (distance < bestDistance) {
+                bestDistance = distance; nearest = turn.speaker; tied = false;
+            } else if (distance == bestDistance && nearest != turn.speaker) {
+                tied = true;
+            }
         }
-        // Do not blindly label words in very long unvoiced gaps.
-        return bestDistance <= 1500 ? speaker : -1;
+        if (active >= 0) return active;
+        return !tied && bestDistance <= 300 ? nearest : -1;
     }
 
     /** Rebuild ASR transcript independently of the saved original so a failed replay can roll back. */
     synchronized void clearTranscriptForReplay() {
         segments.clear();
+        diarizationSource.clear();
         partial = "";
         forceNewSegment = true;
         currentSpeaker = "S1";
@@ -201,6 +240,14 @@ final class MeetingState {
             body.put(x);
         }
         root.put("segments", body);
+        JSONArray source = new JSONArray();
+        for (Segment s : diarizationSource) {
+            JSONObject x = new JSONObject();
+            x.put("id", s.id); x.put("speaker", s.speaker);
+            x.put("fromMs", s.fromMs); x.put("toMs", s.toMs); x.put("text", s.text);
+            source.put(x);
+        }
+        root.put("diarizationSource", source);
         return root;
     }
 
@@ -230,6 +277,14 @@ final class MeetingState {
                     x.optLong("toMs"), x.optString("text"));
             s.id = x.optString("id", UUID.randomUUID().toString());
             state.segments.add(s);
+        }
+        JSONArray source = root.optJSONArray("diarizationSource");
+        if (source != null) for (int i = 0; i < source.length(); i++) {
+            JSONObject x = source.getJSONObject(i);
+            Segment segment = new Segment(x.optString("speaker", "S1"), x.optLong("fromMs"),
+                    x.optLong("toMs"), x.optString("text"));
+            segment.id = x.optString("id", UUID.randomUUID().toString());
+            state.diarizationSource.add(segment);
         }
         return state;
     }
