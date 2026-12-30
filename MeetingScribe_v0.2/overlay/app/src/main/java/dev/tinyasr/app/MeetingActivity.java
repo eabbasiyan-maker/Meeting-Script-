@@ -198,14 +198,16 @@ public final class MeetingActivity extends Activity {
                 12, false, AppUi.MUTED), AppUi.margins(this, 8, 12));
         Button participantCount = AppUi.button(this, "تعداد شرکت‌کنندگان: " + (state.expectedSpeakers == 0 ? "نامشخص" : state.expectedSpeakers), false);
         people.addView(participantCount, AppUi.margins(this, 0, 6));
-        participantCount.setEnabled(!saved);
+        participantCount.setEnabled(!capturing && !busy && !diarizationBusy);
         participantCount.setOnClickListener(v -> {
             String[] choices = {"نامشخص (تشخیص خودکار)", "۱ نفر", "۲ نفر", "۳ نفر", "۴ نفر", "۵ نفر", "۶ نفر", "۷ نفر", "۸ نفر"};
             new AlertDialog.Builder(this).setTitle("تعداد شرکت‌کنندگان جلسه")
                     .setSingleChoiceItems(choices, Math.min(8, state.expectedSpeakers), (d, index) -> {
+                        if (capturing || busy || diarizationBusy) { d.dismiss(); return; }
                         state.expectedSpeakers = index;
                         participantCount.setText("تعداد شرکت‌کنندگان: " + (index == 0 ? "نامشخص" : index));
                         checkpoint();
+                        if (saved) toast("تعداد ذخیره شد؛ شناسایی آفلاین را دوباره اجرا کن.");
                         d.dismiss();
                     }).setNegativeButton("انصراف", null).show();
         });
