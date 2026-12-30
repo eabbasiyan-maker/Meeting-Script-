@@ -2,9 +2,13 @@ package dev.tinyasr.app;
 
 /** Human-readable RC changes, displayed within the app before testing. */
 final class ReleaseNotes {
-    static final String VERSION = "0.2 RC4";
+    static final String VERSION = "0.2 RC6";
     static final String TEXT =
-            "نسخه ۰.۲ RC4\n"
+            "نسخه ۰.۲ RC6\n"
+          + "• امکان تغییر تعداد گویندگان در جلسه ذخیره‌شده و اجرای دوباره تشخیص.\n"
+          + "• نمایش بخش‌های مبهم یا هم‌زمان به‌جای انتساب قطعی.\n"
+          + "• تحلیل مجدد از متن مبنا انجام می‌شود. جداسازی گفتار هم‌زمان تضمین نمی‌شود.\n\n"
+          + "نسخه ۰.۲ RC4\n"
           + "• پس از عقب‌افتادن پردازش زنده، متن از روی فایل صوتی اصلی بازسازی می‌شود.\n"
           + "• ضبط اصلی در صورت خطای بازسازی حفظ می‌شود.\n\n"
           + "نسخه ۰.۲ RC3\n"
