@@ -49,6 +49,22 @@ jobs:
           rm -rf third_party/tinyasr
           scripts/build-engine.sh
           rm -f app/src/full/assets/models/en-ru-uk.tzf
+      - name: Install pinned offline diarization models and native Android AAR
+        run: |
+          mkdir -p tinyasr/app/libs tinyasr/app/src/full/assets/diarization
+          curl --fail --location --retry 3 --output tinyasr/app/libs/sherpa-onnx-2.0.4.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          echo "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc  tinyasr/app/libs/sherpa-onnx-2.0.4.aar" | sha256sum -c -
+          curl --fail --location --retry 3 --output /tmp/segmentation.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2
+          mkdir -p /tmp/segmentation-model
+          tar -xjf /tmp/segmentation.tar.bz2 -C /tmp/segmentation-model
+          cp /tmp/segmentation-model/sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx \
+            tinyasr/app/src/full/assets/diarization/segmentation.onnx
+          curl --fail --location --retry 3 --output tinyasr/app/src/full/assets/diarization/embedding.onnx \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx
+          test -s tinyasr/app/src/full/assets/diarization/segmentation.onnx
+          test -s tinyasr/app/src/full/assets/diarization/embedding.onnx
       - name: Compile v0.2 Android APK
         run: |
           cd tinyasr
@@ -60,9 +76,11 @@ jobs:
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" | head -n 8
           unzip -l "$APK" | grep -q 'assets/models/en-fa.tzf'
           unzip -l "$APK" | grep -q 'assets/models/silero_vad.onnx'
+          unzip -l "$APK" | grep -q 'assets/diarization/segmentation.onnx'
+          unzip -l "$APK" | grep -q 'assets/diarization/embedding.onnx'
       - name: Upload v0.2 candidate (NOT device-tested)
         uses: actions/upload-artifact@v4
         with:
-          name: MeetingScribe-v0.2-RC1-APK
+          name: MeetingScribe-v0.2-RC2-APK
           path: tinyasr/app/build/outputs/apk/full/debug/*.apk
           if-no-files-found: error
