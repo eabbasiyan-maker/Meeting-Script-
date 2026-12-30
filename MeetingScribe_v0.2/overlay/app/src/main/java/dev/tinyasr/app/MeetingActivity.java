@@ -40,6 +40,7 @@ public final class MeetingActivity extends Activity {
     private static final int EXPORT_TXT = 502;
     private static final int EXPORT_WAV = 503;
     private static final int NOTIFY_REQUEST = 504;
+    private static final int EXPORT_LATENCY = 505;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private MeetingState state;
@@ -61,7 +62,7 @@ public final class MeetingActivity extends Activity {
         }
     };
     private LinearLayout rows;
-    private Button startStop, newSpeaker, rename, exportWav, participantCount;
+    private Button startStop, newSpeaker, rename, exportWav, participantCount, qualityExport;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -229,6 +230,10 @@ public final class MeetingActivity extends Activity {
         downloads.addView(exportWav);
         export.setOnClickListener(v -> export(EXPORT_TXT, "meeting.txt", "text/plain"));
         exportWav.setOnClickListener(v -> export(EXPORT_WAV, "meeting.wav", "audio/wav"));
+        qualityExport = AppUi.button(this, "گزارش کیفیت (بدون متن و صدا)", false);
+        downloads.addView(qualityExport, AppUi.margins(this, 6, 0));
+        qualityExport.setOnClickListener(v -> export(EXPORT_LATENCY, "meeting-quality.json", "application/json"));
+        refreshQualityReport();
     }
 
     private void requestStart() {
@@ -270,11 +275,18 @@ public final class MeetingActivity extends Activity {
         }
     }
 
+    private void refreshQualityReport() {
+        if (qualityExport == null || folder == null) return;
+        boolean ready = !busy && !capturing && new File(folder, "latency.json").isFile();
+        qualityExport.setVisibility(ready ? View.VISIBLE : View.GONE);
+        qualityExport.setEnabled(ready);
+    }
+
     /** UI is a detachable observer. It never owns or stops the microphone. */
     private void refreshSessionUi() {
         if (folder == null || status == null) return;
         if (session == null) session = MeetingCaptureService.sessionFor(folder);
-        if (session == null) return;
+        if (session == null) { refreshQualityReport(); return; }
         MeetingCaptureSession s = session;
         MeetingState before = state;
         boolean oldCapture = capturing, oldBusy = busy;
@@ -319,6 +331,7 @@ public final class MeetingActivity extends Activity {
             synchronized (state) { partial.setText(state.partial); }
         }
         if (!s.active()) session = null;
+        refreshQualityReport();
     }
 
     private void startDiarization() {
@@ -479,7 +492,10 @@ public final class MeetingActivity extends Activity {
 
     private void export(int code, String filename, String mime) {
         if (capturing || busy) { toast("ابتدا ضبط را تمام کن."); return; }
-        saveState();
+        if (code == EXPORT_LATENCY && !new File(folder, "latency.json").isFile()) {
+            toast("گزارش کیفیت هنوز آماده نیست."); return;
+        }
+        if (code != EXPORT_LATENCY) saveState();
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(mime); intent.putExtra(Intent.EXTRA_TITLE, filename);
@@ -492,6 +508,12 @@ public final class MeetingActivity extends Activity {
         try (OutputStream out = getContentResolver().openOutputStream(data.getData())) {
             if (out == null) throw new Exception("No destination stream");
             if (req == EXPORT_TXT) out.write(state.plainText().getBytes(StandardCharsets.UTF_8));
+            if (req == EXPORT_LATENCY) {
+                try (InputStream input = new FileInputStream(new File(folder, "latency.json"))) {
+                    byte[] buf = new byte[4096]; int n;
+                    while ((n = input.read(buf)) != -1) out.write(buf, 0, n);
+                }
+            }
             if (req == EXPORT_WAV) {
                 try (InputStream input = new FileInputStream(wav)) {
                     byte[] buf = new byte[65536]; int n;

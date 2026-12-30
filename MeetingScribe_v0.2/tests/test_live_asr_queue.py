@@ -15,6 +15,10 @@ class Harness {
   static final int MAX_QUEUED=12;
   private final AtomicInteger queued=new AtomicInteger();
   private final AtomicLong recordedBytes=new AtomicLong();
+  private final LatencyStub latency=new LatencyStub();
+  static class LatencyStub {void capture(long a,long b){} void markGap(){}}
+  static class SystemClock {static long elapsedRealtime(){return 0;}}
+  long durationMs(){return recordedBytes.get()*1000L/32000L;}
   __LOSS_FIELD__
   private volatile boolean capturing=true;
   private volatile boolean audioError;

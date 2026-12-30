@@ -24,6 +24,7 @@ final class MeetingCaptureSession {
     private final Object audioLock = new Object();
     private final AtomicInteger droppedAsrChunks = new AtomicInteger();
     private final AtomicLong recordedBytes = new AtomicLong();
+    private final MeetingLatency latency = new MeetingLatency();
     private final AtomicLong revision = new AtomicLong();
     volatile MeetingState state;
     private MeetingWav writer;
@@ -132,6 +133,7 @@ final class MeetingCaptureSession {
 
     private void onMicChunk(byte[] pcm, int length, float level) {
         if (!capturing) return;
+        final long callbackMs = SystemClock.elapsedRealtime();
         liveMicLevel = Math.max(0f, Math.min(1f, level));
         try {
             // Must persist ORIGINAL audio before inference or dropping ASR chunks.
@@ -139,6 +141,7 @@ final class MeetingCaptureSession {
                 if (writer == null) throw new java.io.IOException("WAV writer unavailable");
                 writer.append(pcm, length);
                 recordedBytes.addAndGet(length);
+                latency.capture(durationMs(), callbackMs);
             }
         } catch (Exception e) {
             audioError = true;
@@ -147,6 +150,7 @@ final class MeetingCaptureSession {
         }
         if (asrSession == 0 || queued.get() >= MAX_QUEUED) {
             droppedAsrChunks.incrementAndGet();
+            latency.markGap();
             return;
         }
         queued.incrementAndGet();
@@ -161,13 +165,14 @@ final class MeetingCaptureSession {
             }, error -> {
                 // Engine guarantees done(error) even if loading failed BEFORE the job.
                 // Release the slot exactly once in this completion boundary.
-                if (error != null) droppedAsrChunks.incrementAndGet();
+                if (error != null) { droppedAsrChunks.incrementAndGet(); latency.markGap(); }
                 queued.decrementAndGet();
                 if (error != null) android.util.Log.e("MeetingScribe", "ASR chunk: " + error);
             });
         } catch (RuntimeException error) {
             // Synchronous submission/conversion failure: the PCM was already saved.
             droppedAsrChunks.incrementAndGet();
+            latency.markGap();
             queued.decrementAndGet();
             android.util.Log.e("MeetingScribe", "Unable to submit live ASR chunk: " + error);
         }
@@ -176,7 +181,31 @@ final class MeetingCaptureSession {
     private void acceptEvents(String events) throws Exception {
         if (destroyed) return;
         boolean changed = state.consume(events, durationMs());
+        // Stop/flush and WAV replay are not live latency measurements.
+        if (capturing) observeLatency(events);
         if (changed && events != null && (events.contains("\"commit\"") || events.contains("\"eou\""))) revision.incrementAndGet();
+    }
+
+    private void observeLatency(String events) {
+        if (events == null || events.length() < 3) return;
+        try {
+            org.json.JSONArray batch = new org.json.JSONArray(events);
+            for (int i=0; i<batch.length(); i++) {
+                org.json.JSONObject e = batch.optJSONObject(i);
+                if (e == null) continue;
+                String type = e.optString("type");
+                if ("commit".equals(type)) {
+                    org.json.JSONArray words = e.optJSONArray("words");
+                    org.json.JSONObject last = words == null || words.length()==0 ? null :
+                            words.optJSONObject(words.length()-1);
+                    double seconds = last == null ? Double.NaN : last.optDouble("end", Double.NaN);
+                    latency.commit(!Double.isNaN(seconds) && !Double.isInfinite(seconds) && seconds > 0 ?
+                            (long)(seconds * 1000) : -1);
+                } else if ("eou".equals(type)) {
+                    latency.endUtterance(SystemClock.elapsedRealtime());
+                }
+            }
+        } catch (Exception ignored) { latency.markGap(); }
     }
 
     private void finishAsr() {
@@ -190,6 +219,7 @@ final class MeetingCaptureSession {
     }
     private void onAsrFinished(String error) {
         if (destroyed) return;
+        if (error != null) latency.markGap();
         if ((droppedAsrChunks.get() > 0 || error != null) && !saveError && !audioError && recordedBytes.get() > 0) {
             changed("در حال تکمیل متن از فایل صوتی اصلی…");
             replayAudioForCompleteTranscript();
@@ -327,9 +357,25 @@ final class MeetingCaptureSession {
     private void finish() {
         capturing = false; busy = false; analyzing = false;
         if (lifecycle.finish()) {
+            if (audioError || saveError || destroyed) latency.markGap();
+            persistLatency();
             revision.incrementAndGet();
             Runnable f = onFinished; onFinished = null; onStatus = null;
             if (f != null) f.run();
+        }
+    }
+
+    // Diagnostics never interfere with saving audio / transcript.
+    private void persistLatency() {
+        android.util.AtomicFile file = new android.util.AtomicFile(new File(folder, "latency.json"));
+        java.io.FileOutputStream out = null;
+        try {
+            out = file.startWrite();
+            out.write(latency.toJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            file.finishWrite(out);
+        } catch (Exception error) {
+            if (out != null) file.failWrite(out);
+            android.util.Log.w("MeetingScribe", "Local latency report not saved");
         }
     }
 
