@@ -53,8 +53,14 @@ final class MeetingWav implements Closeable {
     static void repair(File destination) throws IOException {
         if (!destination.isFile() || destination.length() < 44) return;
         try (RandomAccessFile f = new RandomAccessFile(destination, "rw")) {
-            long bytes = destination.length() - 44;
+            long bytes = f.length() - 44;
             if (bytes >= 0xffff0000L) return;
+            // A process or storage interruption may leave half a PCM16 sample.
+            // Keep every whole sample, discard only an unusable trailing byte.
+            if ((bytes & 1L) != 0L) {
+                bytes--;
+                f.setLength(44L + bytes);
+            }
             byte[] h = new byte[44];
             ascii(h, 0, "RIFF"); put32(h, 4, (int) bytes + 36);
             ascii(h, 8, "WAVE"); ascii(h, 12, "fmt ");
