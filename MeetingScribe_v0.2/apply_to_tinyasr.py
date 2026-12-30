@@ -64,9 +64,17 @@ def main():
     build = build_file.read_text(encoding="utf-8")
     build = replace_once(build, 'versionCode 4', 'versionCode 5', "versionCode")
     build = replace_once(build, 'versionName "2.1"',
-                         'versionName "0.2.0-rc1"', "versionName")
+                         'versionName "0.2.0-rc2"', "versionName")
+    # The pinned Android project has no third-party dependencies by default.
+    # Sherpa's upstream prebuilt Android AAR contains its offline native JNI.
+    build += """
+dependencies {
+    implementation files('libs/sherpa-onnx-2.0.4.aar')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+}
+"""
     build_file.write_text(build, encoding="utf-8")
-    print("MeetingScribe v0.2 RC: own launcher, Persian defaults, crash-safe meeting storage")
+    print("MeetingScribe v0.2 RC2: Persian UI, audio level and offline speaker inference")
 
 
 if __name__ == "__main__":
