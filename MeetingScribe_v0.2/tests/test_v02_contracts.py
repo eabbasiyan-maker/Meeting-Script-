@@ -68,5 +68,20 @@ class ContractTests(unittest.TestCase):
         self.assertIn("assets/diarization/segmentation.onnx", workflow)
         self.assertIn("sherpa-onnx-2.0.4.aar", workflow)
 
+    def test_rc4_replay_recovers_dropped_live_audio(self):
+        activity = (JAVA / "MeetingActivity.java").read_text()
+        state = (JAVA / "MeetingState.java").read_text()
+        notes = (JAVA / "ReleaseNotes.java").read_text()
+        self.assertIn("if (droppedAsrChunks > 0", activity)
+        self.assertIn("replayAudioForCompleteTranscript()", activity)
+        self.assertIn("new FileInputStream(wav)", activity)
+        self.assertIn("Engine.pcm16ToFloat(pcm, filled)", activity)
+        self.assertIn("TinyAsr.nativeSessionFinish(replaySession)", activity)
+        self.assertIn("MeetingState.read(state.snapshot())", activity)
+        self.assertIn("rebuilt.clearTranscriptForReplay()", activity)
+        self.assertIn("state = rebuilt", activity)
+        self.assertIn("clearTranscriptForReplay()", state)
+        self.assertIn("0.2 RC4", notes)
+
 if __name__ == "__main__":
     unittest.main()
