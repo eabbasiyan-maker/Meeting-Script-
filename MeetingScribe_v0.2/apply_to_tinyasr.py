@@ -63,9 +63,9 @@ def main():
 
     build_file = repo / "app/build.gradle"
     build = build_file.read_text(encoding="utf-8")
-    build = replace_once(build, 'versionCode 4', 'versionCode 9', "versionCode")
+    build = replace_once(build, 'versionCode 4', 'versionCode 10', "versionCode")
     build = replace_once(build, 'versionName "2.1"',
-                         'versionName "0.2.0-rc5"', "versionName")
+                         'versionName "0.2.0-rc6"', "versionName")
     # The pinned Android project has no third-party dependencies by default.
     # Sherpa's upstream prebuilt Android AAR contains its offline native JNI.
     build += """
@@ -78,7 +78,9 @@ dependencies {
     signing_vars = ["MEETINGSCRIBE_KEYSTORE_PATH", "MEETINGSCRIBE_KEYSTORE_PASSWORD",
                     "MEETINGSCRIBE_KEY_ALIAS", "MEETINGSCRIBE_KEY_PASSWORD"]
     if not all(os.environ.get(name) for name in signing_vars):
-        raise RuntimeError("Persistent signing is required. Configure the MeetingScribe signing secrets before building.")
+        if not (os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("MEETINGSCRIBE_CI_INTERMEDIATE") == "1"):
+            raise RuntimeError("Persistent signing is required. Configure the MeetingScribe signing secrets before building.")
+        print("CI intermediate only: APK must be re-signed before distribution.")
     if all(os.environ.get(name) for name in signing_vars):
         build += """
 android {
@@ -97,7 +99,7 @@ android {
 }
 """
     build_file.write_text(build, encoding="utf-8")
-    print("MeetingScribe v0.2 RC5: persistent test signing")
+    print("MeetingScribe v0.2 RC6: speaker mapping")
 
 
 if __name__ == "__main__":
