@@ -10,11 +10,9 @@ import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -22,11 +20,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -34,7 +30,6 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Meeting-focused screen using TinyASR's *actual* streaming engine.
@@ -44,67 +39,36 @@ public final class MeetingActivity extends Activity {
     private static final int MIC_REQUEST = 501;
     private static final int EXPORT_TXT = 502;
     private static final int EXPORT_WAV = 503;
-    private static final int MAX_QUEUED = 12;
+    private static final int NOTIFY_REQUEST = 504;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final MicCapture mic = new MicCapture();
-    private final AtomicInteger queued = new AtomicInteger();
-    private final Object audioLock = new Object();
     private MeetingState state;
     private File folder, wav;
-    private MeetingWav writer;
     private String packPath, lang;
-    private volatile long asrSession;
-    private volatile boolean capturing;
-    private boolean busy;
-    private long recordingStarted;
-    private long lastCheckpoint;
-    private boolean repaintScheduled;
-    private final AtomicInteger droppedAsrChunks = new AtomicInteger();
+    private MeetingCaptureSession session;
+    private boolean capturing, busy, screenVisible, sessionCompleted;
+    private long seenRevision = -1;
+    private boolean saveError;
+    private volatile boolean diarizationBusy;
     private MediaPlayer player;
     private TextView status, partial, timer, micWarning, soundMeter;
     private AudioMeterView graphicalMeter;
-    private final Runnable meterTicker = new Runnable() {
+    private final Runnable capturePoll = new Runnable() {
         @Override public void run() {
-            if (!capturing) return;
-            if (graphicalMeter != null) graphicalMeter.pushLevel(liveMicLevel);
+            if (!screenVisible) return;
+            refreshSessionUi();
             ui.postDelayed(this, 100);
         }
     };
-    private volatile float liveMicLevel;
-    private float displayedMicLevel;
-    private boolean exitAfterSave;
-    private boolean autoStopped;
-    private boolean saveError;
-    // Audio write/finalization failure survives a successful metadata checkpoint.
-    private volatile boolean audioError;
-    private volatile boolean diarizationBusy;
-    private final Runnable ticker = new Runnable() {
-        @Override public void run() {
-            if (!capturing) return;
-            state.durationMs = Math.max(0, SystemClock.elapsedRealtime() - recordingStarted);
-            timer.setText(formatTime(state.durationMs));
-
-            if (droppedAsrChunks.get() > 0) {
-                micWarning.setText("⚠️ تبدیل زنده از صدا عقب افتاده و بخشی از گفتار ممکن است در متن نباشد. فایل صوتی کامل ذخیره می‌شود.");
-            } else if (queued.get() >= MAX_QUEUED / 2) {
-                micWarning.setText("در حال پردازش گفتارهای قبلی… صوت در حال ذخیره است.");
-            } else if (state.durationMs > 12000 && state.segments.isEmpty()) {
-                micWarning.setText("اگر صحبت می‌کنی و متنی نمی‌بینی، میکروفون و فاصله صدا را بررسی کن.");
-            } else if (!state.segments.isEmpty()) {
-                micWarning.setText("متن فارسی هم‌زمان در حال ثبت است.");
-            }
-            if (SystemClock.elapsedRealtime() - lastCheckpoint >= 5000) checkpoint();
-            ui.postDelayed(this, 1000);
-        }
-    };
     private LinearLayout rows;
-    private Button startStop, newSpeaker, rename, exportWav;
+    private Button startStop, newSpeaker, rename, exportWav, participantCount;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         ModelStore.dir(this);
         String existing = getIntent().getStringExtra("meetingFolder");
+        if (existing == null && savedInstanceState != null)
+            existing = savedInstanceState.getString("activeMeetingFolder");
         packPath = getIntent().getStringExtra("packPath");
         // Language is fixed for this product; ignore old user preferences.
         lang = "fa";
@@ -115,6 +79,13 @@ public final class MeetingActivity extends Activity {
                         new File(getFilesDir(), "meetings").getCanonicalPath() + File.separator))
                     throw new IllegalArgumentException("invalid meeting path");
                 wav = new File(folder, "audio.wav");
+                session = MeetingCaptureService.sessionFor(folder);
+                if (session != null) {
+                    state = session.state;
+                    packPath = session.packPath;
+                    capturing = session.capturing;
+                    busy = session.busy;
+                } else {
                 try {
                     state = MeetingStorage.read(folder);
                 } catch (Exception unreadable) {
@@ -130,14 +101,25 @@ public final class MeetingActivity extends Activity {
                     state.title = "جلسه " + PersianDates.display(state.startedAt);
                     saveState();
                 }
-                MeetingWav.repair(wav);
-                if ("RECORDING".equals(state.recordingState)
-                        || "SAVING".equals(state.recordingState)) {
-                    state.recordingState = "INTERRUPTED";
-                    saveState();
+                if (session == null) {
+                    MeetingWav.repair(wav);
+                    if ("RECORDING".equals(state.recordingState)
+                            || "SAVING".equals(state.recordingState)) {
+                        state.recordingState = "INTERRUPTED";
+                        // Recover actual saved PCM duration; wall clock at the last checkpoint may be stale.
+                        if (wav.length() >= 44) state.durationMs = (wav.length() - 44) * 1000L / 32000L;
+                        saveState();
+                    }
+                }
                 }
             } catch (Exception e) { toast("جلسه باز نشد: " + e.getMessage()); finish(); return; }
         } else {
+            String activeFolder = MeetingCaptureService.activeFolder();
+            if (activeFolder != null) {
+                startActivity(new Intent(this, MeetingActivity.class).putExtra("meetingFolder", activeFolder));
+                finish();
+                return;
+            }
             if (packPath == null || !new File(packPath).isFile() || !ModelStore.hasVad(this)) {
                 toast("تشخیص فارسی آماده نیست. از صفحه اصلی دوباره تلاش کن."); finish(); return;
             }
@@ -151,6 +133,7 @@ public final class MeetingActivity extends Activity {
         }
         buildUi(existing != null);
         render();
+        refreshSessionUi();
     }
 
     private void buildUi(boolean saved) {
@@ -188,7 +171,7 @@ public final class MeetingActivity extends Activity {
         recording.addView(startStop);
         startStop.setOnClickListener(v -> { if (capturing) stopMeeting(); else requestStart(); });
         micWarning = AppUi.text(this, saved ? "می‌توانی متن و گویندگان را اصلاح کنی." :
-                "صدا و متن با هم ذخیره می‌شوند. هنگام ضبط صفحه را روشن نگه دار.",
+                "ضبط با اعلان قابل‌مشاهده ادامه دارد؛ می‌توانی از اعلان، ضبط را پایان بدهی.",
                 12, false, AppUi.MUTED);
         recording.addView(micWarning, AppUi.margins(this, 12, 0));
 
@@ -196,9 +179,9 @@ public final class MeetingActivity extends Activity {
         root.addView(people, AppUi.margins(this, 0, 14));
         people.addView(AppUi.text(this, "گویندگان جلسه", 19, true, AppUi.INK));
         people.addView(AppUi.text(this,
-                "تعداد شرکت‌کنندگان را می‌توانی برای تحلیل آفلاین پس از ضبط مشخص کنی. در نسخه فعلی انتساب دستی است.",
+                "تعداد شرکت‌کنندگان برای تحلیل آفلاین بعد از ضبط است؛ انتساب نامطمئن را می‌توانی اصلاح کنی.",
                 12, false, AppUi.MUTED), AppUi.margins(this, 8, 12));
-        Button participantCount = AppUi.button(this, "تعداد شرکت‌کنندگان: " + (state.expectedSpeakers == 0 ? "نامشخص" : state.expectedSpeakers), false);
+        participantCount = AppUi.button(this, "تعداد شرکت‌کنندگان: " + (state.expectedSpeakers == 0 ? "نامشخص" : state.expectedSpeakers), false);
         people.addView(participantCount, AppUi.margins(this, 0, 6));
         participantCount.setEnabled(!capturing && !busy && !diarizationBusy);
         participantCount.setOnClickListener(v -> {
@@ -222,7 +205,7 @@ public final class MeetingActivity extends Activity {
         Button chooseCurrent = AppUi.button(this, "انتخاب گوینده فعال", false);
         people.addView(chooseCurrent, AppUi.margins(this, 0, 6));
         people.addView(rename);
-        newSpeaker.setOnClickListener(v -> { state.newSpeaker(); render(); checkpoint(); });
+        newSpeaker.setOnClickListener(v -> { if (busy || diarizationBusy) return; state.newSpeaker(); render(); checkpoint(); });
         chooseCurrent.setOnClickListener(v -> chooseCurrentSpeaker());
         rename.setOnClickListener(v -> selectSpeakerForRename());
 
@@ -249,263 +232,93 @@ public final class MeetingActivity extends Activity {
     }
 
     private void requestStart() {
-        if (busy || capturing) return;
+        if (busy || capturing || sessionCompleted) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC_REQUEST);
+        } else if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY_REQUEST);
         } else startMeeting();
     }
 
     @Override public void onRequestPermissionsResult(int req, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(req, permissions, results);
-        if (req == MIC_REQUEST) {
-            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startMeeting();
-            else toast("برای ضبط جلسه باید اجازه میکروفون بدهی.");
+        if (req == MIC_REQUEST || req == NOTIFY_REQUEST) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) requestStart();
+            else toast(req == MIC_REQUEST ? "برای ضبط جلسه باید اجازه میکروفون بدهی."
+                    : "برای ضبط قابل‌مشاهده در پس‌زمینه، اجازه اعلان لازم است.");
         }
     }
 
     private void startMeeting() {
-        if (busy || capturing) return;
-        busy = true;
-        audioError = false;
-        status.setText("در حال آماده‌سازی ضبط فارسی…");
-        startStop.setEnabled(false);
+        if (busy || capturing || sessionCompleted) return;
         try {
-            synchronized (audioLock) { writer = new MeetingWav(wav); }
+            session = MeetingCaptureService.start(this, folder, packPath, state);
+            seenRevision = -1;
+            refreshSessionUi();
         } catch (Exception e) {
-            busy = false;
+            busy = false; capturing = false;
+            status.setText("⚠️ ضبط شروع نشد: " + e.getMessage());
+            toast("برای شروع، مجوز میکروفون و اعلان را بررسی کن.");
             startStop.setEnabled(true);
-            status.setText("امکان شروع ضبط وجود ندارد؛ فضای ذخیره‌سازی را بررسی کن.");
-            toast("ضبط شروع نشد. حافظه گوشی را بررسی کن.");
-            return;
         }
-        Engine.get().submit(packPath, h -> {
-            TinyAsr.nativePinFast();
-            String requested = lang.equals("auto") ? null : lang;
-            String supported = android.text.TextUtils.join(",", h.langs());
-            asrSession = TinyAsr.nativeSessionNew(h.models(), supported, requested, 0);
-            if (asrSession == 0) throw new IllegalStateException("مدل زبان انتخاب‌شده را نپذیرفت.");
-        }, error -> ui.post(() -> {
-            if (isFinishing()) { closeWriter(); return; }
-            busy = false;
-            if (error != null) {
-                closeWriter();
-                startStop.setEnabled(true);
-                status.setText("تشخیص فارسی آماده نشد. دوباره تلاش کن.");
-                android.util.Log.e("MeetingScribe", "ASR start: " + error);
-                return;
-            }
-            try {
-                capturing = true;
-                recordingStarted = SystemClock.elapsedRealtime();
-                mic.start(this::onMicChunk);
-                state.recordingState = "RECORDING";
-                lastCheckpoint = 0;
-                checkpoint();
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                status.setText("🔴 در حال ضبط و تبدیل گفتار فارسی");
-                soundMeter.setText("●  ضبط فعال؛ منتظر دریافت صدا…");
-                soundMeter.setTextColor(Color.rgb(194, 45, 55));
-                startStop.setText("■ پایان و ذخیره جلسه");
-                startStop.setEnabled(true);
-                graphicalMeter.setRecording(true);
-                ui.post(meterTicker);
-                ui.post(ticker);
-            } catch (Exception e) {
-                capturing = false;
-                closeWriter();
-                state.recordingState = "INTERRUPTED";
-                saveState();
-                finishAsr();
-                status.setText("میکروفون فعال نشد. مجوز ضبط را بررسی کن.");
-                android.util.Log.e("MeetingScribe", "Mic start", e);
-            }
-        }));
-    }
-
-    private void onMicChunk(byte[] pcm, int length, float level) {
-        if (!capturing) return;
-        liveMicLevel = Math.max(0f, Math.min(1f, level));
-        try {
-            // Must persist ORIGINAL audio before inference or dropping ASR chunks.
-            synchronized (audioLock) { if (writer != null) writer.append(pcm, length); }
-        } catch (Exception e) {
-            audioError = true;
-            ui.post(() -> { toast("ذخیره صوت متوقف شد: " + e.getMessage()); stopMeeting(); });
-            return;
-        }
-        if (asrSession == 0 || queued.get() >= MAX_QUEUED) {
-            droppedAsrChunks.incrementAndGet();
-            return;
-        }
-        queued.incrementAndGet();
-        try {
-            float[] samples = Engine.pcm16ToFloat(pcm, length);
-            final long id = asrSession;
-            Engine.get().submit(packPath, h -> {
-                if (id == 0 || id != asrSession)
-                    throw new IllegalStateException("Live ASR session is no longer active");
-                String events = TinyAsr.nativeSessionPush(id, samples, samples.length);
-                acceptEvents(events);
-            }, error -> {
-                // Engine guarantees done(error) even if loading failed BEFORE the job.
-                // Release the slot exactly once in this completion boundary.
-                if (error != null) droppedAsrChunks.incrementAndGet();
-                queued.decrementAndGet();
-                if (error != null) android.util.Log.e("MeetingScribe", "ASR chunk: " + error);
-            });
-        } catch (RuntimeException error) {
-            // Synchronous submission/conversion failure: the PCM was already saved.
-            droppedAsrChunks.incrementAndGet();
-            queued.decrementAndGet();
-            android.util.Log.e("MeetingScribe", "Unable to submit live ASR chunk: " + error);
-        }
-    }
-
-    private void acceptEvents(String events) {
-        try {
-            long ms = Math.max(0, SystemClock.elapsedRealtime() - recordingStarted);
-            boolean changed = state.consume(events, ms);
-            if (changed) {
-                // TinyASR emits frequent partials. Updating every transcript row for
-                // each partial causes avoidable UI jank during continuous speech.
-                if (events.contains("\"commit\"") || events.contains("\"eou\"")) {
-                    ui.post(this::scheduleRepaint);
-                } else {
-                    String currentPartial = state.partial;
-                    ui.post(() -> {
-                        if (!isFinishing() && partial != null) partial.setText(currentPartial);
-                    });
-                }
-            }
-        } catch (Exception e) { android.util.Log.w("MeetingScribe", "Bad ASR events", e); }
-    }
-
-    private void scheduleRepaint() {
-        if (repaintScheduled) return;
-        repaintScheduled = true;
-        ui.postDelayed(() -> {
-            repaintScheduled = false;
-            if (isFinishing()) return;
-            render();
-            if (SystemClock.elapsedRealtime() - lastCheckpoint > 12000) checkpoint();
-        }, 650);
     }
 
     private void stopMeeting() {
-        if (!capturing || busy) return;
-        busy = true;
-        capturing = false;
-        status.setText("در حال ذخیره جلسه…");
-        soundMeter.setText("◌  ضبط متوقف شد؛ در حال ذخیره…");
-        soundMeter.setTextColor(AppUi.MUTED);
-        startStop.setEnabled(false);
-        ui.removeCallbacks(ticker);
-        ui.removeCallbacks(meterTicker);
-        if (graphicalMeter != null) graphicalMeter.setRecording(false);
-        state.durationMs = Math.max(state.durationMs,
-                SystemClock.elapsedRealtime() - recordingStarted);
-        state.recordingState = "SAVING";
-        mic.stop();
-        closeWriter();
-        saveState();
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        finishAsr();
-    }
-
-    private void finishAsr() {
-        final long id = asrSession;
-        if (id == 0) {
-            onAsrFinished(null);
-            return;
+        if (session != null && session.active()) {
+            session.requestStop();
+            refreshSessionUi();
         }
-        Engine.get().submit(packPath, h -> {
-            try { acceptEvents(TinyAsr.nativeSessionFinish(id)); }
-            finally { TinyAsr.nativeSessionFree(id); asrSession = 0; }
-        }, error -> ui.post(() -> onAsrFinished(error)));
     }
 
-    private void onAsrFinished(String error) {
-        if (droppedAsrChunks.get() > 0 && error == null && !saveError && !audioError) {
-            status.setText("در حال تکمیل متن از فایل صوتی اصلی…");
-            micWarning.setText("پردازش زنده عقب افتاد؛ اکنون متن کامل دوباره از روی صدای ذخیره‌شده ساخته می‌شود.");
-            replayAudioForCompleteTranscript();
-            return;
+    /** UI is a detachable observer. It never owns or stops the microphone. */
+    private void refreshSessionUi() {
+        if (folder == null || status == null) return;
+        if (session == null) session = MeetingCaptureService.sessionFor(folder);
+        if (session == null) return;
+        MeetingCaptureSession s = session;
+        MeetingState before = state;
+        boolean oldCapture = capturing, oldBusy = busy;
+        state = s.state;
+        capturing = s.capturing;
+        busy = s.busy || s.analyzing;
+        timer.setText(formatTime(s.active() ? s.durationMs() : state.durationMs));
+        status.setText(s.status);
+        graphicalMeter.setRecording(capturing);
+        if (participantCount != null) {
+            participantCount.setEnabled(!capturing && !busy && !diarizationBusy);
+            participantCount.setText("تعداد شرکت‌کنندگان: " + (state.expectedSpeakers == 0 ? "نامشخص" : state.expectedSpeakers));
         }
-        completeSaving(error);
-    }
-
-    /**
-     * Replay is queued on Engine's OWN thread, and reads from the saved WAV in
-     * bounded chunks. The original state is never mutated until replay succeeds.
-     * Thus an OOM, model error, or interrupted replay preserves the live text.
-     */
-    private void replayAudioForCompleteTranscript() {
-        Engine.get().submit(packPath, h -> {
-            MeetingState rebuilt = MeetingState.read(state.snapshot());
-            rebuilt.clearTranscriptForReplay();
-            long replaySession = TinyAsr.nativeSessionNew(h.models(),
-                    android.text.TextUtils.join(",", h.langs()), "fa", 0);
-            if (replaySession == 0) throw new IllegalStateException("Cannot start replay ASR");
-            try {
-                try (FileInputStream source = new FileInputStream(wav)) {
-                    byte[] header = new byte[44];
-                    int offset = 0;
-                    while (offset < header.length) {
-                        int n = source.read(header, offset, header.length - offset);
-                        if (n < 0) throw new java.io.IOException("Invalid WAV header");
-                        offset += n;
-                    }
-                    byte[] pcm = new byte[Engine.CHUNK_SAMPLES * 2];
-                    long bytes = 0;
-                    while (true) {
-                        // FileInputStream.read may return a short read. Collect full PCM frames.
-                        int filled = 0;
-                        while (filled < pcm.length) {
-                            int n = source.read(pcm, filled, pcm.length - filled);
-                            if (n < 0) break;
-                            if (n == 0) continue;
-                            filled += n;
-                        }
-                        if (filled == 0) break;
-                        if ((filled & 1) != 0) throw new java.io.IOException("Truncated PCM16 frame");
-                        bytes += filled;
-                        String events = TinyAsr.nativeSessionPush(replaySession,
-                                Engine.pcm16ToFloat(pcm, filled), filled / 2);
-                        rebuilt.consume(events, bytes * 1000L / (16000L * 2L));
-                    }
-                    if (bytes == 0) throw new java.io.IOException("Empty WAV");
-                    rebuilt.consume(TinyAsr.nativeSessionFinish(replaySession),
-                            bytes * 1000L / (16000L * 2L));
-                }
-            } finally {
-                TinyAsr.nativeSessionFree(replaySession);
-            }
-            if (rebuilt.segments.isEmpty()) throw new IllegalStateException("Replay produced no text");
-            rebuilt.partial = "";
-            state = rebuilt;
-        }, error -> ui.post(() -> {
-            if (error == null) droppedAsrChunks.set(0);
-            completeSaving(error == null ? null : "Audio replay failed: " + error);
-        }));
-    }
-
-    private void completeSaving(String error) {
-        busy = false;
-        startStop.setText("جلسه پایان یافت");
-        startStop.setEnabled(false);
-        state.recordingState = error == null && !audioError ? "SAVED" : "INTERRUPTED";
-        state.partial = "";
-        saveState();
-        render();
-        soundMeter.setText(error == null && !saveError && !audioError ? "✓ ضبط پایان یافت و ذخیره شد" : "⚠ وضعیت ذخیره را بررسی کن");
-        status.setText(audioError ? "⚠️ ضبط صوت کامل نشد؛ بخش ذخیره‌شده برای بازیابی حفظ شد."
-                : saveError ? "⚠️ ذخیره کامل نشد؛ فضای گوشی را بررسی کن."
-                : error != null ? "⚠️ فایل صوتی محفوظ است؛ تکمیل متن موفق نشد."
-                : autoStopped ? "✓ خروج از صفحه باعث پایان ضبط شد؛ جلسه ذخیره شد."
-                : "✓ صوت و متن جلسه ذخیره شدند.");
-        if (error == null && !saveError && !audioError && !autoStopped && !exitAfterSave)
-            startDiarization();
-        if (exitAfterSave) finish();
+        if (capturing) {
+            graphicalMeter.pushLevel(s.liveMicLevel);
+            soundMeter.setText("● ضبط فعال");
+            soundMeter.setTextColor(Color.rgb(194,45,55));
+            startStop.setText("■ پایان و ذخیره جلسه");
+            startStop.setEnabled(true);
+            if (s.dropped() > 0)
+                micWarning.setText("⚠️ تبدیل زنده عقب افتاده؛ پس از ضبط، صوت اصلی دوباره پردازش می‌شود.");
+            else if (s.pending() >= MeetingCaptureSession.MAX_QUEUED / 2)
+                micWarning.setText("در حال پردازش گفتارهای قبلی…");
+            else micWarning.setText("ضبط ادامه دارد؛ از اعلان برنامه هم می‌توانی پایان بدهی.");
+        } else if (s.active()) {
+            soundMeter.setText("◌ آماده‌سازی / تکمیل متن");
+            soundMeter.setTextColor(AppUi.MUTED);
+            startStop.setText("در حال پردازش");
+            startStop.setEnabled(false);
+        } else {
+            sessionCompleted = true;
+            soundMeter.setText("SAVED".equals(state.recordingState) ? "✓ ضبط پایان یافت" : "⚠ وضعیت ذخیره را بررسی کن");
+            soundMeter.setTextColor(AppUi.MUTED);
+            startStop.setText("جلسه پایان یافت");
+            startStop.setEnabled(false);
+            micWarning.setText("می‌توانی گویندگان را بازبینی کنی و خروجی بگیری.");
+        }
+        if (seenRevision != s.revision() || before != state || oldCapture != capturing || oldBusy != busy) {
+            seenRevision = s.revision();
+            render();
+        } else {
+            synchronized (state) { partial.setText(state.partial); }
+        }
+        if (!s.active()) session = null;
     }
 
     private void startDiarization() {
@@ -549,19 +362,6 @@ public final class MeetingActivity extends Activity {
         }, "meeting-speaker-analysis").start();
     }
 
-    private void closeWriter() {
-        synchronized (audioLock) {
-            if (writer != null) {
-                try { writer.close(); }
-                catch (Exception e) {
-                    audioError = true;
-                    toast("ذخیره WAV: " + e.getMessage());
-                }
-                writer = null;
-            }
-        }
-    }
-
     private void render() {
         if (rows == null) return;
         rows.removeAllViews();
@@ -584,12 +384,13 @@ public final class MeetingActivity extends Activity {
         if (list.isEmpty()) rows.addView(AppUi.text(this,
                 capturing ? "در حال گوش‌دادن به گفتار فارسی…" : "هنوز متنی ثبت نشده است.",
                 14, false, AppUi.MUTED));
-        partial.setText(state.partial);
+        synchronized (state) { partial.setText(state.partial); }
         if (newSpeaker != null) newSpeaker.setText("+ گوینده جدید (فعلی: "
                 + state.speakerName(state.currentSpeaker) + ")");
     }
 
     private void editSegment(int index) {
+        if (busy || diarizationBusy) return;
         ArrayList<String> ids = new ArrayList<>(state.speakers.keySet());
         String[] labels = new String[ids.size() + 2];
         for (int i = 0; i < ids.size(); i++) labels[i] = state.speakerName(ids.get(i));
@@ -597,6 +398,7 @@ public final class MeetingActivity extends Activity {
         labels[ids.size() + 1] = "▶ پخش صدای این جمله";
         new AlertDialog.Builder(this).setTitle("اصلاح گوینده این بخش")
                 .setItems(labels, (dialog, which) -> {
+                    if (busy || diarizationBusy) return;
                     if (which < ids.size()) state.reassign(index, ids.get(which));
                     else if (which == ids.size()) state.reassign(index, state.newSpeaker());
                     else { MeetingState.Segment s = state.segments.get(index); play(s.fromMs, s.toMs); return; }
@@ -605,17 +407,20 @@ public final class MeetingActivity extends Activity {
     }
 
     private void chooseCurrentSpeaker() {
+        if (busy || diarizationBusy) return;
         ArrayList<String> ids = new ArrayList<>(state.speakers.keySet());
         String[] names = new String[ids.size()];
         for (int i = 0; i < ids.size(); i++) names[i] = state.speakerName(ids.get(i));
         new AlertDialog.Builder(this).setTitle("چه کسی الان صحبت می‌کند؟")
                 .setItems(names, (d, idx) -> {
+                    if (busy || diarizationBusy) return;
                     state.useSpeaker(ids.get(idx));
                     render(); checkpoint();
                 }).setNegativeButton("انصراف", null).show();
     }
 
     private void selectSpeakerForRename() {
+        if (busy || diarizationBusy) return;
         ArrayList<String> ids = new ArrayList<>(state.speakers.keySet());
         String[] names = new String[ids.size()];
         for (int i = 0; i < ids.size(); i++) names[i] = state.speakerName(ids.get(i));
@@ -630,15 +435,18 @@ public final class MeetingActivity extends Activity {
         edit.setSingleLine(true); edit.setText(state.speakerName(id));
         new AlertDialog.Builder(this).setTitle("نام گوینده")
                 .setView(edit).setPositiveButton("ذخیره", (d, w) -> {
+                    if (busy || diarizationBusy) return;
                     state.renameSpeaker(id, edit.getText().toString());
                     render(); checkpoint();
                 }).setNegativeButton("انصراف", null).show();
     }
 
     private void editTitle(TextView view) {
+        if (busy || diarizationBusy) return;
         EditText edit = new EditText(this); edit.setSingleLine(true); edit.setText(state.title);
         new AlertDialog.Builder(this).setTitle("عنوان جلسه").setView(edit)
                 .setPositiveButton("ذخیره", (d,w) -> {
+                    if (busy || diarizationBusy) return;
                     if (!edit.getText().toString().trim().isEmpty()) {
                         state.title = edit.getText().toString().trim();
                         view.setText(state.title); checkpoint();
@@ -647,6 +455,7 @@ public final class MeetingActivity extends Activity {
     }
 
     private void play(long start, long end) {
+        if (capturing || busy) { toast("برای پخش، ضبط را پایان بده."); return; }
         if (!wav.isFile()) { toast("فایل صوتی پیدا نشد."); return; }
         stopPlaying();
         try {
@@ -693,10 +502,14 @@ public final class MeetingActivity extends Activity {
         } catch (Exception e) { toast("خطای خروجی: " + e.getMessage()); }
     }
 
-    private void checkpoint() { lastCheckpoint = SystemClock.elapsedRealtime(); saveState(); }
+    private void checkpoint() { saveState(); }
 
     private void saveState() {
         if (state == null || folder == null) return;
+        MeetingCaptureSession live = MeetingCaptureService.sessionFor(folder);
+        if (live != null) { live.checkpoint(); return; }
+        // A completed replay may have replaced the state since the UI last polled.
+        if (session != null) state = session.state;
         try {
             MeetingStorage.write(folder, state);
             saveError = false;
@@ -710,34 +523,43 @@ public final class MeetingActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (capturing || busy) {
-            new AlertDialog.Builder(this).setTitle("جلسه در حال ضبط است")
-                    .setMessage("با خروج، ضبط پایان می‌یابد و فایل ذخیره می‌شود.")
-                    .setPositiveButton("پایان و ذخیره", (d, w) -> {
-                        exitAfterSave = true;
-                        stopMeeting();
-                    })
-                    .setNegativeButton("ادامه ضبط", null).show();
+        if (session != null && session.active()) {
+            new AlertDialog.Builder(this).setTitle("جلسه فعال")
+                    .setMessage("ضبط می‌تواند با اعلان قابل‌مشاهده در پس‌زمینه ادامه یابد.")
+                    .setPositiveButton("پایان و ذخیره", (d,w) -> { stopMeeting(); finish(); })
+                    .setNeutralButton("ادامه در پس‌زمینه", (d,w) -> moveTaskToBack(true))
+                    .setNegativeButton("بازگشت به جلسه", null).show();
             return;
         }
         super.onBackPressed();
     }
 
+    @Override protected void onSaveInstanceState(Bundle out) {
+        if (folder != null && (session != null || sessionCompleted))
+            out.putString("activeMeetingFolder", folder.getAbsolutePath());
+        super.onSaveInstanceState(out);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        screenVisible = true;
+        ui.removeCallbacks(capturePoll);
+        ui.post(capturePoll);
+    }
+
     @Override protected void onStop() {
-        // Background capture requires a foreground service and is out of v0.2 scope.
-        if (capturing && !busy) {
-            autoStopped = true;
-            stopMeeting();
-        }
+        // UI detachment is deliberately not a recording stop.
+        screenVisible = false;
+        ui.removeCallbacks(capturePoll);
+        stopPlaying();
         super.onStop();
     }
 
     @Override protected void onDestroy() {
-        ui.removeCallbacks(ticker);
-        ui.removeCallbacks(meterTicker);
-        if (capturing) stopMeeting();
+        screenVisible = false;
+        ui.removeCallbacks(capturePoll);
         stopPlaying();
-        saveState();
+        // No stale Activity checkpoint may overwrite a service-owned meeting.
         super.onDestroy();
     }
 

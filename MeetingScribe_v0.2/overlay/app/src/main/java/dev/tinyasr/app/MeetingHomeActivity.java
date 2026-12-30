@@ -72,7 +72,7 @@ public final class MeetingHomeActivity extends Activity {
         root.addView(AppUi.text(this, "🔒  پردازش روی همین گوشی • زبان فارسی به‌صورت خودکار",
                 13, false, AppUi.MUTED), AppUi.margins(this, 22, 0));
         root.addView(AppUi.text(this, "در این نسخه، گوینده‌ها را می‌توانی دستی نام‌گذاری کنی. "
-                + "ضبط هنگام قفل‌شدن صفحه هنوز پشتیبانی تضمین‌شده ندارد.",
+                + "در زمان ضبط فعال، اعلان برنامه برای پایان ضبط در دسترس است.",
                 12, false, AppUi.MUTED), AppUi.margins(this, 12, 0));
         preparePersian();
     }
@@ -96,13 +96,18 @@ public final class MeetingHomeActivity extends Activity {
             ui.post(() -> {
                 if (destroyed) return;
                 ready = issue == null;
-                newMeeting.setEnabled(ready);
+                newMeeting.setEnabled(ready || MeetingCaptureService.activeFolder() != null);
                 readiness.setText(ready ? "✓ آماده ضبط و تبدیل زنده فارسی" : issue);
             });
         });
     }
 
     private void openNewMeeting() {
+        String active = MeetingCaptureService.activeFolder();
+        if (active != null) {
+            startActivity(new Intent(this, MeetingActivity.class).putExtra("meetingFolder", active));
+            return;
+        }
         if (!ready) return;
         File pack = new File(ModelStore.dir(this), PERSIAN_PACK);
         if (!pack.isFile() || !ModelStore.hasVad(this)) {
@@ -118,6 +123,11 @@ public final class MeetingHomeActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (newMeeting != null) {
+            String active = MeetingCaptureService.activeFolder();
+            newMeeting.setText(active == null ? "شروع جلسه جدید" : "ادامه جلسه فعال");
+            newMeeting.setEnabled(active != null || ready);
+        }
         if (count != null) {
             File[] items = new File(getFilesDir(), "meetings").listFiles(
                     f -> f.isDirectory() && (new File(f, "meeting.json").isFile()

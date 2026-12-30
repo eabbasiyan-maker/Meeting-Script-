@@ -1,4 +1,4 @@
-"""Host fault-injection on the actual MeetingActivity.onMicChunk source.
+"""Host fault-injection on the actual service-owned MeetingCaptureSession.onMicChunk source.
 The Engine boundary stub models its pinned upstream contract: ensure() may fail
 before Job.run, but Callback.done(error) still runs. No Android microphone/native
 model is executed. The source method and counters, not reimplemented policy,
@@ -7,12 +7,14 @@ are compiled verbatim in a small Java test shell.
 from pathlib import Path
 import re, shutil, subprocess, tempfile, unittest
 ROOT=Path(__file__).resolve().parents[1]
-ACTIVITY=ROOT/"overlay/app/src/main/java/dev/tinyasr/app/MeetingActivity.java"
+ACTIVITY=ROOT/"overlay/app/src/main/java/dev/tinyasr/app/MeetingCaptureSession.java"
 SHELL=r'''
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 class Harness {
   static final int MAX_QUEUED=12;
   private final AtomicInteger queued=new AtomicInteger();
+  private final AtomicLong recordedBytes=new AtomicLong();
   __LOSS_FIELD__
   private volatile boolean capturing=true;
   private volatile boolean audioError;

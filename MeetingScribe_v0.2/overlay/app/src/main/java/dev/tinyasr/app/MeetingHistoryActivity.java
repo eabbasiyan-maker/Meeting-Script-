@@ -48,14 +48,16 @@ public final class MeetingHistoryActivity extends Activity {
             LinearLayout item = AppUi.card(this);
             root.addView(item, AppUi.margins(this, 0, 12));
             try {
-                MeetingState meeting = MeetingStorage.read(folder);
+                MeetingCaptureSession live = MeetingCaptureService.sessionFor(folder);
+                MeetingState meeting = live != null ? live.state : MeetingStorage.read(folder);
                 String title = meeting.title == null || meeting.title.trim().isEmpty()
                         ? "جلسه بدون عنوان" : meeting.title;
                 item.addView(AppUi.text(this, title, 17, true, AppUi.INK));
                 boolean incomplete = !"SAVED".equals(meeting.recordingState);
                 String label = PersianDates.display(meeting.startedAt) + "  •  "
                         + meeting.segments.size() + " بخش متن";
-                if (incomplete) label += "  •  نیازمند بررسی";
+                if (live != null) label += "  •  جلسه فعال";
+                else if (incomplete) label += "  •  نیازمند بررسی";
                 item.addView(AppUi.text(this, label, 12, false,
                         incomplete ? AppUi.RED : AppUi.MUTED), AppUi.margins(this, 8, 0));
             } catch (Exception ignored) {

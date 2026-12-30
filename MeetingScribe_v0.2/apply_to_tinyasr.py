@@ -46,11 +46,20 @@ def main():
             </intent-filter>
         </activity>
         <activity android:name=".MeetingHistoryActivity" android:exported="false" />
+        <service android:name=".MeetingCaptureService" android:exported="false"
+            android:foregroundServiceType="microphone" />
         <activity android:name=".MeetingActivity" android:exported="false" />
         <!-- Legacy TinyASR activity is not shown to users. -->
         <activity android:name=".MainActivity" android:exported="false" />
 '''
-    manifest_file.write_text(manifest[:start] + launcher + manifest[end:], encoding="utf-8")
+    manifest = manifest[:start] + launcher + manifest[end:]
+    manifest = replace_once(manifest, '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
+        '<uses-permission android:name="android.permission.RECORD_AUDIO" />\n'
+        '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
+        '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />\n'
+        '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+        "foreground microphone permissions")
+    manifest_file.write_text(manifest, encoding="utf-8")
 
     strings_file = repo / "app/src/main/res/values/strings.xml"
     strings = strings_file.read_text(encoding="utf-8")
@@ -63,9 +72,9 @@ def main():
 
     build_file = repo / "app/build.gradle"
     build = build_file.read_text(encoding="utf-8")
-    build = replace_once(build, 'versionCode 4', 'versionCode 10', "versionCode")
+    build = replace_once(build, 'versionCode 4', 'versionCode 11', "versionCode")
     build = replace_once(build, 'versionName "2.1"',
-                         'versionName "0.2.0-rc6"', "versionName")
+                         'versionName "0.2.0-rc7"', "versionName")
     # The pinned Android project has no third-party dependencies by default.
     # Sherpa's upstream prebuilt Android AAR contains its offline native JNI.
     build += """
@@ -99,7 +108,7 @@ android {
 }
 """
     build_file.write_text(build, encoding="utf-8")
-    print("MeetingScribe v0.2 RC6: speaker mapping")
+    print("MeetingScribe v0.2 RC7: foreground recording candidate")
 
 
 if __name__ == "__main__":
