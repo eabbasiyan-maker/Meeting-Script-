@@ -167,7 +167,9 @@ public final class MeetingActivity extends Activity {
         recording.addView(soundMeter, AppUi.margins(this, 5, 10));
         graphicalMeter = new AudioMeterView(this);
         recording.addView(graphicalMeter, AppUi.margins(this, 5, 8));
-        startStop = AppUi.button(this, saved ? "جلسه ذخیره شده" : "🎙  شروع ضبط جلسه", true);
+        startStop = AppUi.button(this, saved ?
+                ("INTERRUPTED".equals(state.recordingState) ? "جلسه ناتمام" : "جلسه ذخیره شده")
+                : "🎙  شروع ضبط جلسه", true);
         startStop.setEnabled(!saved);
         recording.addView(startStop);
         startStop.setOnClickListener(v -> { if (capturing) stopMeeting(); else requestStart(); });
@@ -312,6 +314,8 @@ public final class MeetingActivity extends Activity {
                 micWarning.setText("در حال پردازش گفتارهای قبلی…");
             else micWarning.setText("ضبط ادامه دارد؛ از اعلان برنامه هم می‌توانی پایان بدهی.");
         } else if (s.active()) {
+            micWarning.setText("INTERRUPTED".equals(state.recordingState)
+                    ? "ضبط قطع شد؛ صدای ذخیره‌شده را بررسی کن." : "");
             soundMeter.setText("◌ آماده‌سازی / تکمیل متن");
             soundMeter.setTextColor(AppUi.MUTED);
             startStop.setText("در حال پردازش");

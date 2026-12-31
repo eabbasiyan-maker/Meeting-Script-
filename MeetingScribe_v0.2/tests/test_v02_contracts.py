@@ -32,7 +32,7 @@ class ContractTests(unittest.TestCase):
         activity = (JAVA / "MeetingActivity.java").read_text() + "\n" + (JAVA / "MeetingCaptureSession.java").read_text()
         self.assertIn('writer.append(pcm, length)', activity)
         self.assertIn('TinyAsr.nativeSessionPush', activity)
-        self.assertIn('mic.start(this::onMicChunk)', activity)
+        self.assertIn('mic.start(this::onMicChunk, () -> {', activity)
         self.assertIn('MeetingStorage.write(folder, state)', activity)
         self.assertIn('mic.stop()', activity)
 

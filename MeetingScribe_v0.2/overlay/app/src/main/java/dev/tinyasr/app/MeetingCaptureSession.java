@@ -98,7 +98,12 @@ final class MeetingCaptureSession {
             }
             try {
                 capturing = true;
-                mic.start(this::onMicChunk);
+                mic.start(this::onMicChunk, () -> {
+                    // Publish before stop() can return, even if a notification
+                    // Stop reaches the main thread before this post.
+                    audioError = true;
+                    ui.post(this::requestStop);
+                });
                 busy = false;
                 changed("🔴 در حال ضبط و تبدیل گفتار فارسی");
                 ui.post(checkpointTicker);
@@ -114,11 +119,13 @@ final class MeetingCaptureSession {
         if (decision == MeetingCaptureLifecycle.Stop.STOP_MIC) {
             capturing = false;
             busy = true;
-            changed("در حال ذخیره جلسه…");
             ui.removeCallbacks(checkpointTicker);
             state.durationMs = durationMs();
             state.recordingState = "SAVING";
             mic.stop();
+            if (audioError) state.recordingState = "INTERRUPTED";
+            changed(audioError ? "⚠️ ضبط قطع شد؛ در حال حفظ صدای ضبط‌شده…"
+                    : "در حال ذخیره جلسه…");
             closeWriter();
             checkpoint();
             finishAsr();
